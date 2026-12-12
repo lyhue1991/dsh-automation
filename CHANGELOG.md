@@ -2,6 +2,11 @@
 
 [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.5.2 — 2026-12-13
+
+- Fix the sidebar and settings pages failing to load scheduled tasks on DSH 0.3.0-rc.1: since 0.3.0, Connection admits each browser login as its own `Peer` instance (`principal.kind === 'owner'`) instead of reusing the shared `ctx.connection.browserPeer` object, so the RPC ownership guard `peer !== browserPeer` rejected every browser request with `forbidden`. The guard now accepts any owner-principal Peer and keeps rejecting others, which also preserves the 0.2.x behavior.
+- Widen peer dependency ranges to `>=0.2.1-rc.2 <0.4.0` to declare DSH 0.3.x compatibility.
+
 ## 0.5.1 — 2026-11-15
 
 - Adapt to DSH 0.2.2: peer/dev dependencies move to `0.2.2-rc.2`, and the client inject list switches to the new `dsh-api-session-controller` and `dsh-client-ui-layout/sidebar/workspace/primitives` packages while dropping the removed `dsh-client-runtime`. `react-dom` is now an optional peer dependency.

@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.md)
 
+## 0.5.2 — 2026-12-13
+
+- 修复 DSH 0.3.0-rc.1 上侧栏与设置页无法加载定时任务的问题：0.3.0 起 Connection 为每个浏览器登录分配独立 Peer 实例（`principal.kind === 'owner'`），不再复用共享的 `ctx.connection.browserPeer` 对象，导致 RPC 属主守卫 `peer !== browserPeer` 把所有浏览器请求判为 `forbidden`。守卫改为接受任意 owner principal 的 Peer，其余调用仍然拒绝，0.2.x 行为不受影响。
+- peer 依赖范围放宽到 `>=0.2.1-rc.2 <0.4.0`，声明支持 DSH 0.3.x。
+
 ## 0.5.1 — 2026-11-15
 
 - 适配 DSH 0.2.2：peer/dev 依赖升级到 `0.2.2-rc.2`，客户端 inject 列表改用新的 `dsh-api-session-controller` 与 `dsh-client-ui-layout/sidebar/workspace/primitives` 等包，移除已废弃的 `dsh-client-runtime`，并把 `react-dom` 加为可选 peer 依赖。
