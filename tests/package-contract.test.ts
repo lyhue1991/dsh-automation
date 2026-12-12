@@ -44,7 +44,7 @@ test('包保持可安装的 DSH bundle 与 Web client 契约', async () => {
   assert.ok(manifest.files?.includes('cordis.patch.yml'))
   assert.equal(manifest.scripts?.prepare, undefined)
   assert.equal(manifest.peerDependencies?.react, '^18.2.0')
-  assert.equal(manifest.peerDependencies?.['@deepseek-ai/dsh-permission-presets'], '>=0.2.1-rc.2 <0.3.0')
+  assert.equal(manifest.peerDependencies?.['@deepseek-ai/dsh-permission-presets'], '>=0.2.1-rc.2 <0.4.0')
   assert.deepEqual(manifest.peerDependenciesMeta?.react, { optional: true })
   assert.deepEqual(manifest.peerDependenciesMeta?.['react-dom'], { optional: true })
 

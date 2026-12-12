@@ -133,6 +133,20 @@ function errorResult(
   }
 }
 
+/**
+ * Web RPC 属主判定。
+ *
+ * DSH 0.2.x 的 Connection 把所有通过鉴权的浏览器请求都接纳为共享的
+ * `browserPeer` 对象；0.3.x 起每个浏览器登录持有独立 Peer 实例
+ * （`principal.kind === 'owner'`），`browserPeer` 只留给进程内调用者。
+ * 因此属主判定按 principal 而不是对象引用，新旧两代 Connection 都成立。
+ */
+function isBrowserOwnerPeer(peer: unknown, browserPeer: unknown): boolean {
+  if (peer === browserPeer) return true
+  const principal = (peer as { readonly principal?: unknown } | null | undefined)?.principal
+  return (principal as { readonly kind?: unknown } | null | undefined)?.kind === 'owner'
+}
+
 function scopeOf(payload: Record<string, unknown>) {
   const sessionId = typeof payload.sessionId === 'string' && payload.sessionId.trim() !== ''
     ? payload.sessionId.trim()
@@ -204,7 +218,7 @@ async function snapshotValue(service: AutomationService, payload: Record<string,
 
 export function registerAutomationRpc(ctx: RpcContext, service: AutomationService): () => Promise<void> {
   const endpointHandler = async (endpoint: string, rawPayload: unknown, signal: AbortSignal, peer?: unknown) => {
-    if (peer !== undefined && peer !== ctx.connection.browserPeer) {
+    if (peer !== undefined && !isBrowserOwnerPeer(peer, ctx.connection.browserPeer)) {
       return { ok: false, error: { code: 'forbidden', message: 'This automation RPC is only available to the browser owner.', details: {} } }
     }
     try {

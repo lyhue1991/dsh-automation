@@ -98,8 +98,10 @@ test('RPC 适配器只接受已知端点并返回失败关闭信封', async () =
   assert.equal(result.error.code, 'bad-request')
 })
 
-test('新版 Connection RPC 只允许浏览器 Peer 管理任务', async () => {
+test('RPC 属主判定兼容 0.2.x browserPeer 与 0.3.x 独立登录 Peer', async () => {
   const browserPeer = { principal: { kind: 'owner' } }
+  // 0.3.x：每个浏览器登录都是独立的 Peer 实例，principal.kind 仍为 owner。
+  const loginPeer = { principal: { kind: 'owner' } }
   let handler: ((endpoint: string, payload: unknown, signal: AbortSignal, peer?: unknown) => Promise<any>) | undefined
   registerAutomationRpc({
     logger: { warn() {} },
@@ -114,10 +116,14 @@ test('新版 Connection RPC 只允许浏览器 Peer 管理任务', async () => {
     },
   } as never, {} as never)
   const signal = new AbortController().signal
-  const foreign = await handler!('snapshot', {}, signal, { principal: { kind: 'owner' } })
-  assert.equal(foreign.error.code, 'forbidden')
+  const login = await handler!('missing', {}, signal, loginPeer)
+  assert.equal(login.error.code, 'bad-request')
   const browser = await handler!('missing', {}, signal, browserPeer)
   assert.equal(browser.error.code, 'bad-request')
+  const anonymous = await handler!('missing', {}, signal)
+  assert.equal(anonymous.error.code, 'bad-request')
+  const foreign = await handler!('missing', {}, signal, { principal: { kind: 'device' } })
+  assert.equal(foreign.error.code, 'forbidden')
 })
 
 test('RPC 限制任务字段长度并隐藏内部异常文案', async () => {
