@@ -4,6 +4,23 @@ import type { ClientContext } from './contracts.js'
 
 export const AUTOMATION_SESSION_PREFIX = 'dsh-automation-session-'
 export const NATIVE_SIDEBAR_TAB_KEY = 'dsh-automation.sidebar-tab'
+/** 与官方工作区会话树一致：默认只展示最新 5 条，其余临时展开。 */
+export const COLLAPSED_SCHEDULED_SESSION_LIMIT = 5
+
+/** 定时任务会话组的折叠视图：超过上限时默认只显示前 limit 条，展开后显示全部。 */
+export function scheduledSessionsView<T>(
+  sessions: readonly T[],
+  expanded: boolean,
+  limit: number = COLLAPSED_SCHEDULED_SESSION_LIMIT,
+): { readonly visible: readonly T[]; readonly hiddenCount: number; readonly expandable: boolean } {
+  const hiddenCount = Math.max(0, sessions.length - limit)
+  const expandable = hiddenCount > 0
+  return {
+    visible: expanded || !expandable ? sessions : sessions.slice(0, limit),
+    hiddenCount,
+    expandable,
+  }
+}
 
 /**
  * 宿主工作区插槽往往不透传 archiveSession（官方侧栏靠 slot 注入归档能力），

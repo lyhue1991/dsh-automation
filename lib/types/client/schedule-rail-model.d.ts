@@ -2,6 +2,14 @@
 import type { ClientContext } from './contracts.js';
 export declare const AUTOMATION_SESSION_PREFIX = "dsh-automation-session-";
 export declare const NATIVE_SIDEBAR_TAB_KEY = "dsh-automation.sidebar-tab";
+/** 与官方工作区会话树一致：默认只展示最新 5 条，其余临时展开。 */
+export declare const COLLAPSED_SCHEDULED_SESSION_LIMIT = 5;
+/** 定时任务会话组的折叠视图：超过上限时默认只显示前 limit 条，展开后显示全部。 */
+export declare function scheduledSessionsView<T>(sessions: readonly T[], expanded: boolean, limit?: number): {
+    readonly visible: readonly T[];
+    readonly hiddenCount: number;
+    readonly expandable: boolean;
+};
 /**
  * 宿主工作区插槽往往不透传 archiveSession（官方侧栏靠 slot 注入归档能力），
  * 因此在宿主缺省时回退到 ctx.uiWorkspace 的官方会话归档接口。

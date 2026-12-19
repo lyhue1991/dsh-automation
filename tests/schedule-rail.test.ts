@@ -3,6 +3,7 @@ import test from 'node:test'
 import { resolveArchiveSession } from '../src/client/schedule-rail-model.ts'
 import {
   AUTOMATION_SESSION_PREFIX,
+  COLLAPSED_SCHEDULED_SESSION_LIMIT,
   collectScheduledSessionIds,
   deriveTaskOverviewRows,
   isAutomationSidebarSession,
@@ -10,6 +11,7 @@ import {
   groupNativeTaskSessions,
   groupScheduledSessions,
   keepScheduledSessionLink,
+  scheduledSessionsView,
   scheduledSessionTitle,
   sessionUpdatedAtIso,
   ensureOpenScheduledSession,
@@ -34,6 +36,27 @@ import { archiveScheduledGroup, hasArchiveManagerPlugin, scheduledGroupShowsActi
 test('会话更多操作的无障碍标签提供中英文模板', () => {
   assert.equal(en['session.moreActions'], 'More actions for {title}')
   assert.equal(zh['session.moreActions'], '“{title}”的更多操作')
+  assert.equal(en['session.expandMore'], 'Show {count} more sessions')
+  assert.equal(zh['session.expandMore'], '展开其余 {count} 个会话')
+  assert.equal(en['session.collapseMore'], 'Collapse')
+  assert.equal(zh['session.collapseMore'], '收起')
+})
+
+test('定时任务会话组默认只展示最新 5 条，超过后允许展开与收起', () => {
+  assert.equal(COLLAPSED_SCHEDULED_SESSION_LIMIT, 5)
+  const sessions = Array.from({ length: 15 }, (_, index) => `s-${index}`)
+  const collapsed = scheduledSessionsView(sessions, false)
+  assert.deepEqual(collapsed.visible, ['s-0', 's-1', 's-2', 's-3', 's-4'])
+  assert.equal(collapsed.hiddenCount, 10)
+  assert.equal(collapsed.expandable, true)
+  const expanded = scheduledSessionsView(sessions, true)
+  assert.deepEqual(expanded.visible, sessions)
+  assert.equal(expanded.hiddenCount, 10)
+  assert.equal(expanded.expandable, true)
+  const small = scheduledSessionsView(sessions.slice(0, 5), false)
+  assert.deepEqual(small.visible, sessions.slice(0, 5))
+  assert.equal(small.hiddenCount, 0)
+  assert.equal(small.expandable, false)
 })
 
 test('当前会话没变时不要抢用户点的定时页签', () => {

@@ -35,7 +35,7 @@ import { archiveScheduledGroup, hasArchiveManagerPlugin, scheduledGroupShowsActi
 import { isTransportError, type AutomationRuntime } from './runtime.js'
 import type { AutomationViewModel } from './protocol.js'
 import { formatSchedule, formatWithin } from './helpers.js'
-import { applyWorkspaceBrowserQuery, formatRunStamp, groupScheduledSessions, keepScheduledSessionLink, type NativeSessionLike } from './schedule-rail-model.js'
+import { applyWorkspaceBrowserQuery, formatRunStamp, groupScheduledSessions, keepScheduledSessionLink, scheduledSessionsView, type NativeSessionLike } from './schedule-rail-model.js'
 import { WorkspaceToolbar } from './workspace-toolbar.js'
 import { DeleteConfirmation } from './delete-confirmation.js'
 import { AutomationTaskCreator, AutomationTaskEditor } from './AutomationView.js'
@@ -74,6 +74,7 @@ export function NativeScheduleSessionList(props: {
     : EMPTY_SESSION_BY_ID
   const archivedIds: readonly string[] = useWorkspaces ? useWorkspaces(snap => snap.archivedSessionIds ?? []) : []
   const [folded, setFolded] = useState<Record<string, boolean>>({})
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({})
   const [openMenu, setOpenMenu] = useState<NativeSessionMenuState>(null)
   const [openGroupMenu, setOpenGroupMenu] = useState<string>()
   const [archiveGroupTarget, setArchiveGroupTarget] = useState<{ readonly id: string; readonly name: string; readonly sessionIds: readonly string[] }>()
@@ -148,6 +149,8 @@ export function NativeScheduleSessionList(props: {
               {visibleGroups.length === 0 && state.phase !== 'loading' && <div className='dsh-st-n-empty'>{t('sidebar.empty')}</div>}
               {visibleGroups.map((group) => {
                 const expanded = folded[group.id] !== true
+                const showAllSessions = expandedGroups[group.id] === true
+                const sessionView = scheduledSessionsView(group.sessions, showAllSessions)
                 const hasCurrentSession = scheduledGroupShowsActiveFolder(expanded, group.sessions.map(session => session.id), selectedId)
                 return (
                   <div key={group.id} className='dsh-st-n-group'>
@@ -175,7 +178,18 @@ export function NativeScheduleSessionList(props: {
                           setDeleteTaskTarget(group.automation)
                         }
                       }}
-                      onToggle={() => setFolded((current) => ({ ...current, [group.id]: expanded }))}
+                      onToggle={() => {
+                        setFolded((current) => ({ ...current, [group.id]: expanded }))
+                        if (expanded) {
+                          // 与官方工作区一致：收起分组会重置临时展开状态，重新打开时只显示最新 5 条。
+                          setExpandedGroups((current) => {
+                            if (current[group.id] !== true) return current
+                            const next = { ...current }
+                            delete next[group.id]
+                            return next
+                          })
+                        }
+                      }}
                       onMenuChange={(open) => {
                         setOpenMenu(null)
                         setOpenGroupMenu(open ? group.id : undefined)
@@ -188,7 +202,7 @@ export function NativeScheduleSessionList(props: {
                         setArchiveGroupTarget({ id: group.id, name: group.name, sessionIds: group.sessions.map(session => session.id) })
                       }}
                     />
-                    {expanded && group.sessions.map((session) => (
+                    {expanded && sessionView.visible.map((session) => (
                       <NativeSessionRow
                         key={session.id}
                         t={t}
@@ -215,6 +229,22 @@ export function NativeScheduleSessionList(props: {
                         {...(forkSession === undefined ? {} : { forkSession })}
                       />
                     ))}
+                    {expanded && sessionView.expandable && (
+                      <button
+                        type='button'
+                        className='dsh-st-n-overflow'
+                        aria-expanded={showAllSessions}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          setOpenMenu(null)
+                          setExpandedGroups((current) => ({ ...current, [group.id]: !showAllSessions }))
+                        }}
+                      >
+                        {showAllSessions
+                          ? t('session.collapseMore')
+                          : t('session.expandMore', { count: sessionView.hiddenCount })}
+                      </button>
+                    )}
                   </div>
                 )
               })}

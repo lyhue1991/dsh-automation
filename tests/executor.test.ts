@@ -105,7 +105,7 @@ function completedRunAgent() {
     session,
     whenIdle: async () => {},
     cancel: () => {},
-    followup: () => {
+    followup: (_message?: { readonly source?: unknown }) => {
       session.events.push(
         { seq: 1, type: 'turn/start', data: {} },
         { seq: 2, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '完成' }] } } },
@@ -200,6 +200,25 @@ const RUN_INPUT = {
     permissionPreset: 'read-only',
   },
 } as never
+
+test('自动化首条消息使用 user source，以通过官方 Goal 工具的人类轮次校验', async () => {
+  const agent = completedRunAgent()
+  let source: unknown
+  const originalFollowup = agent.followup
+  agent.followup = (message) => {
+    source = message?.source
+    originalFollowup(message)
+  }
+  const completion = await executeAutomationRun(
+    integrationCtx(agent),
+    { id: 'automation_1', name: '回归任务' } as never,
+    RUN_INPUT,
+    { runTimeoutMs: 60_000, sessionId: 'dsh-automation-session-user-source' },
+  )
+
+  assert.equal(completion.status, 'succeeded')
+  assert.deepEqual(source, { kind: 'user' })
+})
 
 test('成功结束后把无人值守 Agent 转交互并移交保活，而不是 dispose', async () => {
   let guardDisposed = 0

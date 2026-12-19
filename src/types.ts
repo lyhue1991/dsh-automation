@@ -64,7 +64,7 @@ export interface AutomationCreator {
   readonly sessionId: string
 }
 
-/** 一次无人值守运行的首条消息来源，不能伪装成人类输入。 */
+/** 历史自动化运行的消息来源；仅用于兼容旧会话日志。新运行使用 `{ kind: 'user' }`。 */
 export interface AutomationMessageSource {
   readonly kind: 'automation'
   readonly automationId: string

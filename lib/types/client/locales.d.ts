@@ -57,6 +57,8 @@ export declare const en: {
     readonly 'session.runningStatus': "Running";
     readonly 'session.delete': "Remove from Scheduled";
     readonly 'session.deleteFolder': "Remove folder";
+    readonly 'session.expandMore': "Show {count} more sessions";
+    readonly 'session.collapseMore': "Collapse";
     readonly 'session.confirmDeleteFolder': "Remove this folder from Scheduled?";
     readonly 'session.confirmDeleteFolderHint': "This only unlists {count} session(s) in \"{name}\" from Scheduled. Host sessions are not deleted and they stay hidden from Tasks.";
     readonly 'session.confirmDeleteFolderAction': "Remove from Scheduled";
