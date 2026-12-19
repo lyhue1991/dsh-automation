@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.md)
 
+## 0.5.3 — 2026-12-19
+
+- 定时任务执行时的首条消息 source 改为 `{ kind: 'user' }`，使官方 Goal 工具（`create_goal` / `update_goal`）的人类轮次授权校验通过。
+- 侧栏定时任务每个任务下默认只展示最新 5 个运行会话，超过时显示「展开其余 N 个会话」，支持展开与收起；收起任务文件夹后重新打开会恢复为 5 条。
+
 ## 0.5.2 — 2026-12-13
 
 - 修复 DSH 0.3.0-rc.1 上侧栏与设置页无法加载定时任务的问题：0.3.0 起 Connection 为每个浏览器登录分配独立 Peer 实例（`principal.kind === 'owner'`），不再复用共享的 `ctx.connection.browserPeer` 对象，导致 RPC 属主守卫 `peer !== browserPeer` 把所有浏览器请求判为 `forbidden`。守卫改为接受任意 owner principal 的 Peer，其余调用仍然拒绝，0.2.x 行为不受影响。

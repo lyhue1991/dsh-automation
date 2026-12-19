@@ -2,6 +2,11 @@
 
 [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.5.3 — 2026-12-19
+
+- Scheduled automation runs now send their first message with `source: { kind: 'user' }`, allowing the official Goal tools (`create_goal` / `update_goal`) to pass their direct-human turn authorization check.
+- Each scheduled task group in the sidebar now shows only the latest 5 run sessions by default, with a “Show N more sessions” control to expand and collapse the rest. Reopening a collapsed task folder resets the group to 5 sessions.
+
 ## 0.5.2 — 2026-12-13
 
 - Fix the sidebar and settings pages failing to load scheduled tasks on DSH 0.3.0-rc.1: since 0.3.0, Connection admits each browser login as its own `Peer` instance (`principal.kind === 'owner'`) instead of reusing the shared `ctx.connection.browserPeer` object, so the RPC ownership guard `peer !== browserPeer` rejected every browser request with `forbidden`. The guard now accepts any owner-principal Peer and keeps rejecting others, which also preserves the 0.2.x behavior.
