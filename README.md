@@ -25,7 +25,6 @@ Since 1.0.0 this plugin no longer ships a scheduler. It is a **front-end extensi
 - **Conversations stay in place** — conversations created by scheduled tasks appear only under Scheduled Tasks instead of cluttering Project Sessions; tasks that deliver into your own conversation leave it where it is.
 - **Collapses the built-in Automations nav row** — the official page stays reachable from the sidebar's More menu.
 - **Create and edit in place** — no jump to the official page; time rules map one-to-one onto the official typed timings, and complex RRULEs created by the Agent are kept as written.
-- **Settings → Scheduled Tasks** — task cards and delivery records; you can also describe the work in any conversation and let the Agent create it.
 
 ## Requirements
 

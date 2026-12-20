@@ -38,7 +38,7 @@ import { formatSchedule, formatWithin } from './helpers.js'
 import { applyWorkspaceBrowserQuery, formatRunStamp, groupScheduledSessions, keepScheduledSessionLink, scheduledSessionsView, type NativeSessionLike } from './schedule-rail-model.js'
 import { WorkspaceToolbar } from './workspace-toolbar.js'
 import { DeleteConfirmation } from './delete-confirmation.js'
-import { AutomationTaskCreator, AutomationTaskEditor } from './AutomationView.js'
+import { AutomationTaskCreator, AutomationTaskEditor } from './task-modals.js'
 
 export {
   nativeSessionMenuStyle,

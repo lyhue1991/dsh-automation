@@ -45,9 +45,9 @@ test('下拉浮层在弹窗宿主里仍然可点击', () => {
 })
 
 test('删除任务必须先显示确认对话框', () => {
-  const view = read('AutomationView.tsx')
+  const view = read('native-session-list.tsx')
   const confirmation = read('delete-confirmation.tsx')
-  assert.match(view, /setDeleteTarget\(item\)/)
+  assert.match(view, /setDeleteTaskTarget\(group\.automation\)/)
   assert.match(view, /<DeleteConfirmation/)
   assert.match(confirmation, /role="alertdialog"/)
   assert.match(confirmation, /card\.confirmDelete/)
@@ -55,7 +55,7 @@ test('删除任务必须先显示确认对话框', () => {
   assert.match(confirmation, /card\.confirm/)
 })
 
-test('设置页和侧栏都通过官方 Remote 写入，不再调用插件私有 RPC', () => {
+test('侧栏都通过官方 Remote 写入，不再调用插件私有 RPC', () => {
   const runtime = read('schedule-runtime.ts')
   assert.match(runtime, /deps\.schedule\.create\(/)
   assert.match(runtime, /deps\.schedule\.edit\(/)

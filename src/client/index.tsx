@@ -1,6 +1,5 @@
-import { createElement, useLayoutEffect, useEffect, useRef, type ComponentType } from 'react'
+import { createElement, useLayoutEffect, useRef, type ComponentType } from 'react'
 import { MenuItemButton } from '@deepseek-ai/dsh-client-ui-primitives'
-import { AutomationView } from './AutomationView.js'
 import type { ClientContext, NativeSwitcherProps, SessionSelector, WorkspaceSelector, WorkspaceViewLike } from './contracts.js'
 import type { RemoteResult } from './schedule-runtime.js'
 import { createCreatedSessionRegistry, type KeyValueStorage } from './created-sessions.js'
@@ -12,7 +11,6 @@ import {
   findNativeTabRegistry,
   isForeignSidebarHost,
 } from './native-tabs.js'
-import { applyPrefillToDom, peekChatPrefill, subscribeChatPrefill, takeChatPrefill } from './prefill.js'
 import type { AgentPresetOption, WorkspaceOption } from './protocol.js'
 import { createReferenceFileLister } from './reference-files.js'
 import { createScheduleRuntime } from './schedule-runtime.js'
@@ -92,10 +90,6 @@ function OfficialPanelRow({ size }: { readonly size?: number }): JSX.Element {
   return <span ref={ref} className="dsh-st-panel-cloaker"><ClockIcon width={size ?? 16} height={size ?? 16} /></span>
 }
 
-function SettingsSectionIcon({ size }: { readonly size?: number }): JSX.Element {
-  return <ClockIcon width={size ?? 16} height={size ?? 16} />
-}
-
 type PresetRoster = RemoteResult<{ readonly presets: readonly AgentPresetOption[] }>
 
 /**
@@ -128,25 +122,6 @@ export function apply(ctx: ClientContext): void {
     void runtime.refresh().catch(() => undefined)
   })
   const openSession = createScheduledSessionOpener(ctx)
-  ctx.slots.inject('settings.section', () => ctx.slots.register({
-    name: 'settings.section',
-    id: 'scheduled-tasks',
-    order: 28,
-    locale: NS,
-    label: () => t('tab'),
-  }, function ScheduledTasksSettings(props: { close?: () => void }) {
-    const sessions = Object.entries(ctx.sessions?.list?.getSnapshot().byId ?? {}).map(([id, value]) => {
-      const item = value as { title?: string; displayTitle?: string }
-      const title = item.title ?? item.displayTitle
-      return { id, ...(title === undefined ? {} : { title }) }
-    })
-    return createElement(AutomationView, { t, runtime, openSession, sessions, listFiles, ...(props.close === undefined ? {} : { closeSettings: props.close }) })
-  }))
-  ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
-    name: 'settings.section.icon',
-    id: 'scheduled-tasks',
-    locale: NS,
-  }, SettingsSectionIcon))
   ctx.slots.inject('sidebar.panellist', () => {
     let disposeShadow: (() => void) | undefined
     const sync = (): void => {
@@ -344,12 +319,6 @@ export function apply(ctx: ClientContext): void {
     ensureScheduleTab()
     return () => { unsub(); unwrap() }
   })
-  ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
-    name: 'conversation.input.left',
-    id: 'dsh-automation-prefill',
-    order: 80,
-    locale: NS,
-  }, PrefillBridge))
 }
 
 function createScheduledSessionOpener(
@@ -376,23 +345,6 @@ function createScheduledSessionOpener(
     })
   }
 }
-function PrefillBridge(props: { inputActions?: { setDraft(text: string): void } }): null {
-  useEffect(() => {
-    const applyPrefill = (text: string | null): void => {
-      if (text === null || text === '') return
-      if (props.inputActions !== undefined) {
-        props.inputActions.setDraft(text)
-        takeChatPrefill()
-        return
-      }
-      if (applyPrefillToDom(text)) takeChatPrefill()
-    }
-    applyPrefill(peekChatPrefill())
-    return subscribeChatPrefill(applyPrefill)
-  }, [props.inputActions])
-  return null
-}
-
 /** 遮蔽后每格胜出的条目；用于决定要包裹哪个 `sidebar.workspaces` 占位者。 */
 function readSlotEntries(ctx: ClientContext, name: string): readonly unknown[] {
   try {

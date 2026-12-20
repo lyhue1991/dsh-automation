@@ -6,7 +6,7 @@ import { apply } from '../src/client/index.tsx'
 
 type Registered = { options: SlotRegisterOptions; component: ComponentType<any> }
 
-const TRIGGERED = ['settings.section', 'settings.section.icon', 'sidebar.panellist', 'sidebar.panellist.actions']
+const TRIGGERED = ['sidebar.panellist', 'sidebar.panellist.actions']
 
 function createContext(input: { readonly officialPanel?: boolean } = {}) {
   const entries: Registered[] = []
@@ -71,13 +71,10 @@ test('入口只在官方有「自动化任务」行时遮蔽它，并且用更�
   assert.equal(shadow.length, 1)
   assert.equal(shadow[0]?.options.id, 'schedules')
   assert.equal(shadow[0]?.options.priority, -1)
-  // 不注册自己的全局面板，也不碰官方的 main 面板。
+  // 不注册自己的全局面板、设置页分区，也不碰官方的 main 面板。
   assert.equal(entries.some(entry => entry.options.name === 'main'), false)
-  assert.equal(entries.filter(entry => entry.options.name === 'settings.section').length, 1)
-  assert.equal(entries.find(entry => entry.options.name === 'settings.section')?.options.id, 'scheduled-tasks')
-  // 设置页图标走官方 settings.section.icon 槽位，而不是改写宿主 DOM。
-  const icon = entries.find(entry => entry.options.name === 'settings.section.icon')
-  assert.equal(icon?.options.id, 'scheduled-tasks')
+  assert.equal(entries.some(entry => entry.options.name === 'settings.section'), false)
+  assert.equal(entries.some(entry => entry.options.name === 'settings.section.icon'), false)
   // DSH 0.3 的「更多」菜单只列未固定项，额外补一条打开官方页面的入口。
   const more = entries.find(entry => entry.options.name === 'sidebar.panellist.actions')
   assert.equal(more?.options.id, 'dsh-automation-official-panel')
@@ -197,7 +194,7 @@ function createRealisticSlotContext(input: { readonly officialPanel?: boolean } 
     locale: { bind: () => (key: string) => key },
     slots: {
       inject(name: string, callback: () => unknown) {
-        if (name === 'settings.section' || name === 'settings.section.icon' || name === 'sidebar.panellist' || name === 'sidebar.panellist.actions') callback()
+        if (name === 'sidebar.panellist' || name === 'sidebar.panellist.actions') callback()
       },
       register(options: SlotRegisterOptions, component: ComponentType<any>) {
         if (options.name === 'sidebar.panellist') registerCalls += 1
