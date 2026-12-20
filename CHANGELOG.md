@@ -2,7 +2,7 @@
 
 [简体中文](CHANGELOG.zh-CN.md)
 
-## 0.6.0 — 2026-12-20
+## 1.0.0 — 2026-12-20
 
 **Breaking change**: the plugin is now a front-end extension of the built-in scheduled tasks and no longer implements a scheduler.
 

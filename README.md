@@ -17,7 +17,7 @@ DSH Automation is a community-maintained [DeepSeek Harness](https://github.com/d
 
 Derived from an Apache-2.0 licensed original, [@michengai/dsh-automation](https://github.com/MichengAI/dsh-automation); see [NOTICE](NOTICE).
 
-Since 0.6.0 this plugin no longer ships a scheduler. It is a **front-end extension** for the built-in scheduled tasks: scheduling, delivery, storage, and the model tools (`schedule_create` / `schedule_list` / `schedule_view` / `schedule_edit`) come from DSH's own `dsh-schedule`; this plugin only provides the UI.
+Since 1.0.0 this plugin no longer ships a scheduler. It is a **front-end extension** for the built-in scheduled tasks: scheduling, delivery, storage, and the model tools (`schedule_create` / `schedule_list` / `schedule_view` / `schedule_edit`) come from DSH's own `dsh-schedule`; this plugin only provides the UI.
 
 ## Features
 
@@ -49,7 +49,7 @@ dsh plugin --profile web add @lyhue1991/dsh-automation@latest --registry=https:/
 dsh --profile web --dump-config
 ```
 
-Restart DSH Web and hard-refresh the browser. Pin a version with `@0.6.0` instead of `@latest` when needed.
+Restart DSH Web and hard-refresh the browser. Pin a version with `@1.0.0` instead of `@latest` when needed.
 
 From source (requires Node.js 22.19+), clone the repo, then:
 

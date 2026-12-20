@@ -17,7 +17,7 @@ DSH Automation 是社区维护的 [DeepSeek Harness](https://github.com/deepseek
 
 衍生自 Apache-2.0 开源原版 [@michengai/dsh-automation](https://github.com/MichengAI/dsh-automation)，详见 [NOTICE](NOTICE)。
 
-从 0.6.0 起，本插件不再自带调度引擎，而是官方定时任务的**前端扩展**：调度、投递、存储和模型工具（`schedule_create` / `schedule_list` / `schedule_view` / `schedule_edit`）全部由 DSH 自带的 `dsh-schedule` 提供，本插件只负责界面。
+从 1.0.0 起，本插件不再自带调度引擎，而是官方定时任务的**前端扩展**：调度、投递、存储和模型工具（`schedule_create` / `schedule_list` / `schedule_view` / `schedule_edit`）全部由 DSH 自带的 `dsh-schedule` 提供，本插件只负责界面。
 
 ## 主要功能
 
@@ -49,7 +49,7 @@ dsh plugin --profile web add @lyhue1991/dsh-automation@latest --registry=https:/
 dsh --profile web --dump-config
 ```
 
-重启 DSH Web 并在浏览器硬刷新。需要钉死某一版时，把 `@latest` 换成 `@0.6.0`。
+重启 DSH Web 并在浏览器硬刷新。需要钉死某一版时，把 `@latest` 换成 `@1.0.0`。
 
 从源码安装（需 Node.js 22.19+），克隆仓库后：
 
