@@ -1,15 +1,17 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
-import type { AutomationViewProps, ModelTranslate, Translate } from './contracts.js'
-import type { PermissionTranslate } from './permissions.js'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { Translate } from './contracts.js'
+import { CreateModal } from './create-modal.js'
+import { DeleteConfirmation } from './delete-confirmation.js'
+import { DropdownMenu } from './dropdown-menu.js'
+import { ChatIcon, ClockIcon, InfoIcon, MoreIcon, PencilIcon, PlayIcon, PlusIcon, RefreshIcon, TrashIcon } from './icons.js'
+import { setChatPrefill } from './prefill.js'
+import { SortMenu } from './sort-menu.js'
 import {
-  AutomationFormError,
   buildCreateInput,
   clockTime,
-  defaultFormState,
-  formatDuration,
+  formFromAutomation,
   formatSchedule,
   formatWithin,
-  formFromAutomation,
   groupHistory,
   HISTORY_STATUS_OPTIONS,
   readSortDefault,
@@ -19,28 +21,10 @@ import {
   type AutomationSortDirection,
   type AutomationSortKey,
   type HistoryRange,
-  type ScheduleKind,
   type SortPreferenceStorage,
 } from './helpers.js'
-import {
-  ChatIcon,
-  ClockIcon,
-  InfoIcon,
-  MoreIcon,
-  PencilIcon,
-  PlayIcon,
-  PlusIcon,
-  RefreshIcon,
-  TrashIcon,
-} from './icons.js'
-import { CreateModal } from './create-modal.js'
-import { DeleteConfirmation } from './delete-confirmation.js'
-import { DropdownMenu } from './dropdown-menu.js'
-import { setChatPrefill } from './prefill.js'
-import { isTransportError } from './runtime.js'
-import { SortMenu } from './sort-menu.js'
-import type { AutomationRunStatus, AutomationRunViewModel, AutomationViewModel } from './protocol.js'
-import type { AutomationSnapshot } from './protocol.js'
+import type { AutomationRunStatus, AutomationRunViewModel, AutomationSnapshot, AutomationViewModel } from './protocol.js'
+import { scheduleErrorMessage, type AutomationRuntime } from './schedule-runtime.js'
 import {
   AUTOMATION_TASK_SETTINGS_EVENT,
   clearAutomationTaskSettingsRequest,
@@ -50,24 +34,37 @@ import {
   type AutomationTaskSettingsRequest,
 } from './task-settings-request.js'
 
-const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const
+type ExampleKey = 'examples.1.title' | 'examples.2.title' | 'examples.3.title'
+const EXAMPLES: readonly { readonly name: ExampleKey; readonly scheduleKind: 'daily' | 'weekly'; readonly time: string; readonly weekdays: readonly number[] }[] = [
+  { name: 'examples.1.title', scheduleKind: 'daily', time: '09:00', weekdays: [1, 2, 3, 4, 5] },
+  { name: 'examples.2.title', scheduleKind: 'weekly', time: '10:00', weekdays: [1] },
+  { name: 'examples.3.title', scheduleKind: 'weekly', time: '08:00', weekdays: [1, 2, 3, 4, 5] },
+]
+const EXAMPLE_BODY = ['examples.1.body', 'examples.2.body', 'examples.3.body'] as const
+const EXAMPLE_CHIP = ['examples.1.chip', 'examples.2.chip', 'examples.3.chip'] as const
+
 const SORT_STORAGE: SortPreferenceStorage | undefined = typeof window === 'undefined' ? undefined : window.localStorage
 const TASK_SETTINGS_STORAGE: Storage | undefined = typeof window === 'undefined' ? undefined : window.sessionStorage
 
 type Tab = 'mine' | 'runs'
 
-const EXAMPLES: readonly { readonly name: string; readonly scheduleKind: ScheduleKind; readonly time: string; readonly weekdays: readonly number[] }[] = [
-  { name: '每日回归检查', scheduleKind: 'daily', time: '09:00', weekdays: [1, 2, 3, 4, 5] },
-  { name: '每周依赖巡检', scheduleKind: 'weekly', time: '10:00', weekdays: [1] },
-  { name: '工作日早报', scheduleKind: 'weekly', time: '08:00', weekdays: [1, 2, 3, 4, 5] },
-]
+export interface AutomationViewProps {
+  readonly t: Translate
+  readonly runtime: AutomationRuntime
+  readonly closeSettings?: () => void
+  readonly openSession?: (sessionId: string) => void
+  /** 新建 / 编辑表单里输入 `@` 时可引用的会话。 */
+  readonly sessions?: readonly SessionMention[]
+}
 
-export function AutomationView({ t, permissionT, modelT, runtime, closeSettings, rpc, sessions }: AutomationViewProps): JSX.Element {
+type SessionMention = { readonly id: string; readonly title?: string }
+
+export function AutomationView({ t, runtime, closeSettings, openSession, sessions }: AutomationViewProps): JSX.Element {
   const state = useSyncExternalStore(runtime.source.subscribe, runtime.source.getSnapshot, runtime.source.getSnapshot)
   const [tab, setTab] = useState<Tab>('mine')
   const [query, setQuery] = useState('')
   const [creating, setCreating] = useState(false)
-  const [editingId, setEditingId] = useState<string>()
+  const [editing, setEditing] = useState<AutomationViewModel>()
   const [deleteTarget, setDeleteTarget] = useState<AutomationViewModel>()
   const [draft, setDraft] = useState<Partial<AutomationFormState>>()
   const [busy, setBusy] = useState(false)
@@ -78,19 +75,15 @@ export function AutomationView({ t, permissionT, modelT, runtime, closeSettings,
   const [sortKey, setSortKey] = useState<AutomationSortKey>(() => readSortDefault(SORT_STORAGE, SETTINGS_SORT_DEFAULT_KEY)?.key ?? 'created')
   const [sortDirection, setSortDirection] = useState<AutomationSortDirection>(() => readSortDefault(SORT_STORAGE, SETTINGS_SORT_DEFAULT_KEY)?.direction ?? 'desc')
   const [taskSettingsRequest, setTaskSettingsRequest] = useState<AutomationTaskSettingsRequest | undefined>(() => readAutomationTaskSettingsRequest(TASK_SETTINGS_STORAGE))
-  const now = useMemo(() => new Date(state.snapshot?.serverNow ?? Date.now()), [state.snapshot?.serverNow, state.refreshedAt])
-
   const snapshot = state.snapshot
+  const now = useMemo(() => new Date(snapshot?.serverNow ?? Date.now()), [snapshot?.serverNow, state.refreshedAt])
+
   const workspaces = snapshot?.workspaces ?? []
-  const models = snapshot?.models ?? []
-  const permissions = snapshot?.permissions ?? []
-  const defaultPermission = snapshot?.defaultPermission ?? ''
   const automations = sortAutomations(
     (snapshot?.automations ?? []).filter(item => query.trim() === '' || `${item.name} ${item.prompt}`.toLowerCase().includes(query.trim().toLowerCase())),
     sortKey,
     sortDirection,
   )
-
   const runs = (snapshot?.runs ?? []).filter((run) => {
     if (historyTask !== 'all' && run.automationId !== historyTask) return false
     if (historyStatus !== 'all' && run.status !== historyStatus) return false
@@ -104,10 +97,7 @@ export function AutomationView({ t, permissionT, modelT, runtime, closeSettings,
     try {
       await action()
     } catch (caught) {
-      setError(caught instanceof AutomationFormError
-        ? t(caught.key)
-        : isTransportError(caught) ? t('error.offline')
-          : caught instanceof Error ? caught.message : t('error.action'))
+      setError(scheduleErrorMessage(caught, t))
     } finally {
       setBusy(false)
     }
@@ -116,19 +106,18 @@ export function AutomationView({ t, permissionT, modelT, runtime, closeSettings,
   const closeModal = (): void => {
     setCreating(false)
     setDraft(undefined)
-    setEditingId(undefined)
+    setEditing(undefined)
   }
 
   const openCreate = (partial?: Partial<AutomationFormState>): void => {
-    if (defaultPermission === '' || permissions.length === 0) return
-    setEditingId(undefined)
+    setEditing(undefined)
     setDraft(partial)
     setCreating(true)
   }
 
   const openEdit = (item: AutomationViewModel): void => {
-    setEditingId(item.id)
-    setDraft(formFromAutomation(item, workspaces, snapshot?.defaultModel ?? null, snapshot?.defaultPermission ?? item.permission))
+    setEditing(item)
+    setDraft(formFromAutomation(item, workspaces))
     setCreating(true)
   }
 
@@ -169,13 +158,13 @@ export function AutomationView({ t, permissionT, modelT, runtime, closeSettings,
             setChatPrefill(t('chat.prompt'))
             closeSettings?.()
           }}><ChatIcon />{t('action.chatCreate')}</button>
-          <button type="button" className="dsh-st-btn dsh-st-btn--primary" disabled={defaultPermission === '' || permissions.length === 0} onClick={() => openCreate()}><PlusIcon />{t('action.create')}</button>
+          <button type="button" className="dsh-st-btn dsh-st-btn--primary" onClick={() => openCreate()}><PlusIcon />{t('action.create')}</button>
           <button type="button" className="dsh-st-icon" onClick={() => { void runtime.refresh() }} aria-label={t('section.refresh')}><RefreshIcon /></button>
         </div>
       </header>
 
       <div className="dsh-st-banner" role="note">
-        <span><InfoIcon />{t('banner.wake')}</span>
+        <span><InfoIcon />{t('banner.host')}</span>
       </div>
 
       <section className="dsh-st-examples">
@@ -188,18 +177,17 @@ export function AutomationView({ t, permissionT, modelT, runtime, closeSettings,
               key={example.name}
               type="button"
               className="dsh-st-example"
-              disabled={defaultPermission === '' || permissions.length === 0}
               onClick={() => openCreate({
-                name: t(`examples.${index + 1}.title` as 'examples.1.title'),
-                prompt: t(`examples.${index + 1}.body` as 'examples.1.body'),
+                name: t(example.name),
+                prompt: t(EXAMPLE_BODY[index] ?? example.name),
                 scheduleKind: example.scheduleKind,
                 time: example.time,
                 weekdays: example.weekdays,
               })}
             >
-              <strong>{t(`examples.${index + 1}.title` as 'examples.1.title')}</strong>
-              <p>{t(`examples.${index + 1}.body` as 'examples.1.body')}</p>
-              <span className="dsh-st-chip"><ClockIcon />{t(`examples.${index + 1}.chip` as 'examples.1.chip')}</span>
+              <strong>{t(example.name)}</strong>
+              <p>{t(EXAMPLE_BODY[index] ?? example.name)}</p>
+              <span className="dsh-st-chip"><ClockIcon />{t(EXAMPLE_CHIP[index] ?? example.name)}</span>
             </button>
           ))}
         </div>
@@ -295,7 +283,7 @@ export function AutomationView({ t, permissionT, modelT, runtime, closeSettings,
               {groups.map(group => (
                 <section key={group.key} className="dsh-st-group">
                   <h3>{group.label}</h3>
-                  {group.items.map(run => <RunRow key={run.id} run={run} t={t} />)}
+                  {group.items.map(run => <RunRow key={run.id} run={run} t={t} {...(openSession === undefined ? {} : { openSession })} />)}
                 </section>
               ))}
             </div>
@@ -303,32 +291,21 @@ export function AutomationView({ t, permissionT, modelT, runtime, closeSettings,
 
       {creating && (
         <CreateModal
-          key={editingId ?? 'create'}
+          key={editing?.id ?? 'create'}
           t={t}
-          permissionT={permissionT}
-          modelT={modelT}
           busy={busy}
           workspaces={workspaces}
-          models={models}
-          modelFailures={snapshot?.modelFailures ?? []}
-          defaultModel={snapshot?.defaultModel ?? null}
-          skills={snapshot?.skills ?? []}
-          permissions={permissions}
-          defaultPermission={defaultPermission}
           presets={snapshot?.presets ?? []}
-          defaultPreset={snapshot?.defaultPreset ?? 'standard'}
-          {...(rpc === undefined ? {} : { rpc })}
+          {...(editing === undefined ? {} : { original: editing })}
           {...(sessions === undefined ? {} : { sessions })}
-          editing={editingId !== undefined}
+          editing={editing !== undefined}
           {...(draft === undefined ? {} : { draft })}
           onClose={closeModal}
           onSubmit={async (form) => {
-            const input = buildCreateInput(form, workspaces, models, new Date(), {
-              allowPastOnce: editingId !== undefined,
-            })
+            const input = buildCreateInput(form, workspaces, new Date(), { allowPastOnce: editing !== undefined })
             await runAction(async () => {
-              if (editingId === undefined) await runtime.createAutomation(input)
-              else await runtime.updateAutomation(editingId, input)
+              if (editing === undefined) await runtime.createAutomation(input)
+              else await runtime.updateAutomation(editing.id, input)
               closeModal()
             })
           }}
@@ -352,43 +329,29 @@ export function AutomationView({ t, permissionT, modelT, runtime, closeSettings,
   )
 }
 
-export function AutomationTaskEditor({ item, snapshot, t, permissionT, modelT, runtime, rpc, sessions, onClose }: {
+export function AutomationTaskEditor({ item, snapshot, t, runtime, sessions, onClose }: {
   readonly item: AutomationViewModel
   readonly snapshot: AutomationSnapshot
   readonly t: Translate
-  readonly permissionT: PermissionTranslate
-  readonly modelT: ModelTranslate
-  readonly runtime: AutomationViewProps['runtime']
-  readonly rpc?: AutomationViewProps['rpc']
-  readonly sessions?: AutomationViewProps['sessions']
+  readonly runtime: AutomationRuntime
+  readonly sessions?: readonly SessionMention[]
   readonly onClose: () => void
 }): JSX.Element {
   const [busy, setBusy] = useState(false)
-  const workspaces = snapshot.workspaces ?? []
-  const draft = formFromAutomation(item, workspaces, snapshot.defaultModel ?? null, snapshot.defaultPermission ?? item.permission)
   return <CreateModal
     t={t}
-    permissionT={permissionT}
-    modelT={modelT}
     busy={busy}
-    workspaces={workspaces}
-    models={snapshot.models ?? []}
-    modelFailures={snapshot.modelFailures ?? []}
-    defaultModel={snapshot.defaultModel ?? null}
-    skills={snapshot.skills ?? []}
-    permissions={snapshot.permissions}
-    defaultPermission={snapshot.defaultPermission}
-    presets={snapshot.presets ?? []}
-    defaultPreset={snapshot.defaultPreset ?? 'standard'}
-    {...(rpc === undefined ? {} : { rpc })}
+    workspaces={snapshot.workspaces}
+    presets={snapshot.presets}
+    original={item}
     {...(sessions === undefined ? {} : { sessions })}
-    draft={draft}
+    draft={formFromAutomation(item, snapshot.workspaces)}
     editing
     onClose={onClose}
     onSubmit={async (form) => {
       setBusy(true)
       try {
-        await runtime.updateAutomation(item.id, buildCreateInput(form, workspaces, snapshot.models ?? [], new Date(), { allowPastOnce: true }))
+        await runtime.updateAutomation(item.id, buildCreateInput(form, snapshot.workspaces, new Date(), { allowPastOnce: true }))
         onClose()
       } finally {
         setBusy(false)
@@ -397,39 +360,25 @@ export function AutomationTaskEditor({ item, snapshot, t, permissionT, modelT, r
   />
 }
 
-export function AutomationTaskCreator({ snapshot, t, permissionT, modelT, runtime, rpc, sessions, onClose }: {
+export function AutomationTaskCreator({ snapshot, t, runtime, sessions, onClose }: {
   readonly snapshot: AutomationSnapshot
   readonly t: Translate
-  readonly permissionT: PermissionTranslate
-  readonly modelT: ModelTranslate
-  readonly runtime: AutomationViewProps['runtime']
-  readonly rpc?: AutomationViewProps['rpc']
-  readonly sessions?: AutomationViewProps['sessions']
+  readonly runtime: AutomationRuntime
+  readonly sessions?: readonly SessionMention[]
   readonly onClose: () => void
 }): JSX.Element {
   const [busy, setBusy] = useState(false)
-  const workspaces = snapshot.workspaces ?? []
   return <CreateModal
     t={t}
-    permissionT={permissionT}
-    modelT={modelT}
     busy={busy}
-    workspaces={workspaces}
-    models={snapshot.models ?? []}
-    modelFailures={snapshot.modelFailures ?? []}
-    defaultModel={snapshot.defaultModel ?? null}
-    skills={snapshot.skills ?? []}
-    permissions={snapshot.permissions}
-    defaultPermission={snapshot.defaultPermission}
-    presets={snapshot.presets ?? []}
-    defaultPreset={snapshot.defaultPreset ?? 'standard'}
-    {...(rpc === undefined ? {} : { rpc })}
+    workspaces={snapshot.workspaces}
+    presets={snapshot.presets}
     {...(sessions === undefined ? {} : { sessions })}
     onClose={onClose}
     onSubmit={async (form) => {
       setBusy(true)
       try {
-        await runtime.createAutomation(buildCreateInput(form, workspaces, snapshot.models ?? [], new Date()))
+        await runtime.createAutomation(buildCreateInput(form, snapshot.workspaces, new Date()))
         onClose()
       } finally {
         setBusy(false)
@@ -462,9 +411,10 @@ function TaskCard({
   }, [menu])
 
   return (
-    <article className="dsh-st-card" ref={root} onClick={onEdit}>
+    <article className={`dsh-st-card${item.status === 'ended' ? ' is-ended' : ''}`} ref={root} onClick={onEdit}>
       <div className="dsh-st-card-head">
-        <button type="button" className={`dsh-st-switch ${item.status === 'active' ? 'is-on' : ''}`} role="switch" aria-checked={item.status === 'active'} disabled={busy} onClick={(event) => { event.stopPropagation(); onToggle() }} />
+        <button type="button" className={`dsh-st-switch ${item.status === 'active' ? 'is-on' : ''}`} role="switch" aria-checked={item.status === 'active'} aria-label={t(`status.${item.status}`)} disabled={busy} onClick={(event) => { event.stopPropagation(); onToggle() }} />
+        <span className="dsh-st-card-state">{t(`status.${item.status}`)}</span>
         <button type="button" className="dsh-st-more" onClick={(event) => { event.stopPropagation(); setMenu(value => !value) }} aria-label={t('card.more')}><MoreIcon /></button>
         {menu && (
           <div className="dsh-st-menu" onClick={event => event.stopPropagation()}>
@@ -478,21 +428,26 @@ function TaskCard({
       <p>{item.prompt}</p>
       <div className="dsh-st-card-foot">
         <span className="dsh-st-chip"><ClockIcon />{formatSchedule(item.schedule, t)}</span>
-        <span>{item.nextRunAt === undefined ? t('stats.noneScheduled') : t('history.nextApprox', { when: formatWithin(item.nextRunAt, now, t) })}</span>
+        <span>{item.status !== 'active' || item.nextRunAt === undefined ? t('stats.noneScheduled') : t('history.nextApprox', { when: formatWithin(item.nextRunAt, now, t) })}</span>
       </div>
     </article>
   )
 }
 
-function RunRow({ run, t }: { readonly run: AutomationRunViewModel; readonly t: Translate }): JSX.Element {
-  const duration = formatDuration(run.startedAt, run.finishedAt)
+function RunRow({ run, t, openSession }: {
+  readonly run: AutomationRunViewModel
+  readonly t: Translate
+  readonly openSession?: (sessionId: string) => void
+}): JSX.Element {
   return (
     <article className={`dsh-st-run is-${run.status}`}>
       <strong>{run.automationName}</strong>
       <p>
-        <span>{clockTime(run.startedAt ?? run.scheduledFor)}</span>
-        {duration !== undefined && <span>{duration}</span>}
-        <span>{t(`run.trigger.${run.trigger}` as 'run.trigger.schedule' | 'run.trigger.manual' | 'run.trigger.catch-up')}</span>
+        <span>{clockTime(run.deliveredAt)}</span>
+        <span>{t(`status.${run.status}`)}</span>
+        {run.sessionId !== undefined && (
+          <button type="button" className="dsh-st-link" onClick={() => openSession?.(run.sessionId as string)}>{t('run.openSession')}</button>
+        )}
       </p>
     </article>
   )

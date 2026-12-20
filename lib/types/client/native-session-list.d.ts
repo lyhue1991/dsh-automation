@@ -1,13 +1,9 @@
-import type { ClientRpc, ModelTranslate, SessionSelector, Translate, WorkspaceSelector } from './contracts.js';
-import type { PermissionTranslate } from './permissions.js';
-import { type AutomationRuntime } from './runtime.js';
+import type { SessionSelector, Translate, WorkspaceSelector } from './contracts.js';
+import { type AutomationRuntime } from './schedule-runtime.js';
 export { nativeSessionMenuStyle, nextOpenSessionMenu, nextOpenSessionMenuId, pointerPoint, relativeTime, resolveEventElement, shouldCloseNativeSessionMenu, } from './native-session-menu.js';
 export declare function NativeScheduleSessionList(props: {
     readonly t: Translate;
-    readonly permissionT?: PermissionTranslate;
-    readonly modelT?: ModelTranslate;
     readonly runtime: AutomationRuntime;
-    readonly rpc?: ClientRpc;
     readonly openSession?: (sessionId: string) => void;
     readonly useSessions?: SessionSelector;
     readonly useWorkspaces?: WorkspaceSelector;

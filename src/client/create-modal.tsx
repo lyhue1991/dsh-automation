@@ -1,79 +1,45 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import type { ModelTranslate, Translate } from './contracts.js'
-import type { AgentPresetOption, ModelCatalogFailure, ModelOption, PermissionOption } from './protocol.js'
-import { permissionLabel, type PermissionTranslate } from './permissions.js'
-import {
-  AutomationFormError,
-  defaultFormState,
-  insertSkillGesture,
-  prettyModelName,
-  skillGestureToken,
-  type AutomationFormState,
-  type ScheduleKind,
-} from './helpers.js'
-import { shouldConfirmFullAccess } from './create-modal-logic.js'
-import { CheckOutlineIcon, ChevronDownIcon, FolderIcon, PresetIcon, ShieldIcon, SparkleIcon } from './icons.js'
-import { MenuHostProvider, MenuPanel, MenuPopup, MenuRow, MenuSelect, useMenuState } from './menu.js'
-import { RiskConfirmation } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { Translate } from './contracts.js'
+import type { AgentPresetOption, AutomationViewModel, WorkspaceOption } from './protocol.js'
+import { AutomationFormError, defaultFormState, type AutomationFormState, type ScheduleKind } from './helpers.js'
+import { scheduleErrorMessage } from './schedule-runtime.js'
+import { FolderIcon, PresetIcon } from './icons.js'
+import { MenuHostProvider, MenuPanel, MenuRow, MenuSelect } from './menu.js'
 
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const
-const KINDS: readonly ScheduleKind[] = ['once', 'interval', 'hourly', 'daily', 'weekly', 'monthly', 'custom']
+const KINDS: readonly ScheduleKind[] = ['once', 'interval', 'hourly', 'daily', 'weekly', 'monthly', 'custom', 'raw']
 const HOURS = Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0'))
 const MINUTES = Array.from({ length: 60 }, (_, index) => String(index).padStart(2, '0'))
+const looksLikePath = (value: string): boolean => value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value)
 
 export function CreateModal({
-  t, permissionT, modelT, busy, workspaces, models, modelFailures, defaultModel, skills, permissions, defaultPermission, presets, defaultPreset, draft, editing, onClose, onSubmit, rpc, sessions: sessionsProp,
+  t, busy, workspaces, presets, original, draft, editing, onClose, onSubmit, sessions: sessionsProp,
 }: {
   readonly t: Translate
-  readonly permissionT: PermissionTranslate
-  readonly modelT: ModelTranslate
   readonly busy: boolean
-  readonly workspaces: readonly { id: string; title: string; path: string }[]
-  readonly models: readonly ModelOption[]
-  readonly modelFailures: readonly ModelCatalogFailure[]
-  readonly defaultModel: ModelOption | null
-  readonly skills: readonly { id: string; name: string }[]
-  readonly permissions: readonly PermissionOption[]
-  readonly defaultPermission: string
+  readonly workspaces: readonly WorkspaceOption[]
   readonly presets: readonly AgentPresetOption[]
-  readonly defaultPreset: string
+  /** 编辑时的原任务：决定「当前关联对话」等只读目标的展示。 */
+  readonly original?: AutomationViewModel
   readonly draft?: Partial<AutomationFormState>
   readonly editing?: boolean
   readonly onClose: () => void
   readonly onSubmit: (form: AutomationFormState) => Promise<void>
-  readonly rpc?: { call(channel: string, endpoint: string, payload: unknown, signal?: AbortSignal): Promise<unknown> }
-  readonly sessions?: readonly { readonly id: string; readonly title?: string; readonly cwd?: string }[]
+  /** 输入 `@` 时可引用的会话。 */
+  readonly sessions?: readonly { readonly id: string; readonly title?: string }[]
 }): JSX.Element {
-  const [form, setForm] = useState<AutomationFormState>(() => ({ ...defaultFormState(new Date(), workspaces, defaultModel, defaultPermission, defaultPreset), ...draft }))
+  const [form, setForm] = useState<AutomationFormState>(() => ({ ...defaultFormState(new Date(), workspaces), ...draft }))
   const [validationError, setValidationError] = useState<string>()
-  const [confirmingPermission, setConfirmingPermission] = useState<string>()
-  const [fullAccessAcknowledged, setFullAccessAcknowledged] = useState(false)
   const update = (patch: Partial<AutomationFormState>): void => {
     setForm(current => ({ ...current, ...patch }))
     setValidationError(undefined)
-  }
-  const choosePermission = (permission: AutomationFormState['permission']): void => {
-    if (shouldConfirmFullAccess(form.permission, permission)) {
-      setFullAccessAcknowledged(false)
-      setConfirmingPermission(permission)
-      return
-    }
-    update({ permission })
-  }
-  const cancelFullAccessConfirmation = (): void => {
-    setFullAccessAcknowledged(false)
-    setConfirmingPermission(undefined)
-  }
-  const confirmFullAccess = (): void => {
-    if (!fullAccessAcknowledged || confirmingPermission === undefined) return
-    update({ permission: confirmingPermission })
-    cancelFullAccessConfirmation()
   }
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
-      if (document.querySelector('.dsh-st-model-select-menu') !== null) return
+      // 下拉菜单打开时先让菜单吃掉这次 Escape，避免连同弹窗一起关掉。
+      if (document.querySelector('.dsh-st-mask .dsh-st-select-menu') !== null) return
       event.preventDefault()
       event.stopPropagation()
       event.stopImmediatePropagation()
@@ -88,11 +54,7 @@ export function CreateModal({
     try {
       await onSubmit(form)
     } catch (caught) {
-      if (caught instanceof AutomationFormError) {
-        setValidationError(t(caught.key))
-        return
-      }
-      setValidationError(caught instanceof Error ? caught.message : t('error.action'))
+      setValidationError(caught instanceof AutomationFormError ? t(caught.key) : scheduleErrorMessage(caught, t))
     }
   }
 
@@ -101,7 +63,6 @@ export function CreateModal({
   const today = localDateValue(new Date())
   const minOnceTime = datePart === today ? localTimeValue(new Date()) : undefined
   const [menuHost, setMenuHost] = useState<HTMLDivElement | null>(null)
-  const [references, setReferences] = useState<readonly { path: string; directory: boolean; sessionId?: string; title?: string }[]>([])
   const workspace = workspaces.find(item => item.id === form.workspaceId)
   const promptRef = useRef<HTMLTextAreaElement>(null)
   const caretRef = useRef(0)
@@ -109,40 +70,36 @@ export function CreateModal({
     const el = promptRef.current
     if (el !== null) caretRef.current = el.selectionStart
   }
-  const insertSkill = (skill: { id: string; name: string }): void => {
-    const next = insertSkillGesture(form.prompt, skillGestureToken(skill), caretRef.current)
-    update({ prompt: next.text })
-    queueMicrotask(() => {
-      const el = promptRef.current
-      if (el === null) return
-      el.focus()
-      el.setSelectionRange(next.caret, next.caret)
-      caretRef.current = next.caret
-    })
-  }
   const mention = mentionToken(form.prompt, caretRef.current)
-  const insertReference = (item: { path: string; directory: boolean; sessionId?: string; title?: string }): void => {
+  const references = mention === null
+    ? []
+    : (sessionsProp ?? [])
+      .filter(item => `${item.title ?? ''} ${item.id}`.toLowerCase().includes(mention.query.toLowerCase()))
+      .slice(0, 20)
+  const insertReference = (item: { readonly id: string; readonly title?: string }): void => {
     if (mention === null) return
-    const label = item.sessionId === undefined
-      ? (item.path.includes(' ') ? `@"${item.path}"` : `@${item.path}`)
-      : `@[${item.title ?? item.path}](dsh-session:${encodeURIComponent(item.sessionId)})`
+    const label = `@[${item.title ?? item.id}](dsh-session:${encodeURIComponent(item.id)})`
     const next = form.prompt.slice(0, mention.start) + label + form.prompt.slice(caretRef.current)
     const caret = mention.start + label.length
     update({ prompt: next })
     queueMicrotask(() => { const el = promptRef.current; if (el !== null) { el.focus(); el.setSelectionRange(caret, caret); caretRef.current = caret } })
-    setReferences([])
   }
-  useEffect(() => {
-    if (mention === null) { setReferences([]); return }
-    const files = rpc === undefined ? Promise.resolve([]) : rpc.call('/dsh-automation', 'reference-files', { workspaceId: form.workspaceId, query: mention.query }).then(value => {
-      const result = (value as { value?: unknown }).value
-      return Array.isArray(result) ? result as { path: string; directory: boolean }[] : []
-    }).catch(() => [])
-    void files.then(items => {
-      const sessions = (sessionsProp ?? []).filter(item => `${item.title ?? ''} ${item.id}`.toLowerCase().includes(mention.query.toLowerCase())).slice(0, 20).map(item => ({ path: item.title ?? item.id, directory: false, sessionId: item.id, title: item.title }))
-      setReferences([...items.slice(0, 30), ...sessions])
-    })
-  }, [mention?.query, form.workspaceId, rpc])
+
+  // 已经投递到用户会话的任务可以改走新建会话，但新建的任务不能反过来指向已有会话。
+  const targetOptions: readonly { readonly value: 'new' | 'new_once' | 'session'; readonly label: string }[] = [
+    { value: 'new', label: t('form.target.new') },
+    { value: 'new_once', label: t('form.target.newOnce') },
+    ...(original?.targetKind === 'session' ? [{ value: 'session' as const, label: t('form.target.session') }] : []),
+  ]
+  const sessionTarget = form.targetKind === 'session'
+  const workspaceOptions: readonly WorkspaceOption[] = looksLikePath(form.workspaceId) && workspace === undefined
+    ? [...workspaces, { id: form.workspaceId, title: form.workspaceId, path: form.workspaceId }]
+    : workspaces
+  const presetOptions = [
+    { value: '', label: t('form.presetDefault') },
+    ...presets.filter(option => option.broken === undefined).map(option => ({ value: option.id, label: option.name ?? option.id })),
+  ]
+
   return (
     <div className="dsh-st-mask" role="presentation">
       <MenuHostProvider host={menuHost}>
@@ -157,7 +114,7 @@ export function CreateModal({
 
         <label className="dsh-st-field">
           {t('form.name')}
-          <input value={form.name} placeholder={t('form.namePlaceholder')} onChange={event => update({ name: event.target.value })} />
+          <input value={form.name} placeholder={t('form.namePlaceholder')} maxLength={120} onChange={event => update({ name: event.target.value })} />
         </label>
 
         <div className="dsh-st-field">
@@ -176,7 +133,7 @@ export function CreateModal({
             )}
             {form.scheduleKind === 'interval' && (
               <>
-                <input className="is-narrow" type="number" min={5} value={form.everyMinutes} onChange={event => update({ everyMinutes: event.target.value })} />
+                <input className="is-narrow" type="number" min={1} value={form.everyMinutes} onChange={event => update({ everyMinutes: event.target.value })} />
                 <span className="dsh-st-suffix">{t('form.minutesShort')}</span>
               </>
             )}
@@ -204,12 +161,26 @@ export function CreateModal({
             )}
             {form.scheduleKind === 'custom' && (
               <>
-                <input className="is-narrow" type="number" min={1} value={form.customDays} onChange={event => update({ customDays: event.target.value })} />
+                <input className="is-narrow" type="number" min={1} max={3650} value={form.customDays} onChange={event => update({ customDays: event.target.value })} />
                 <span className="dsh-st-suffix">{t('form.daysShort')}</span>
                 <TimeSelect value={form.time} onChange={value => update({ time: value })} />
               </>
             )}
           </div>
+          {form.scheduleKind === 'raw' && (
+            <>
+              <textarea
+                className="dsh-st-raw-rule"
+                rows={2}
+                spellCheck={false}
+                value={form.rawText}
+                placeholder={t('form.rawPlaceholder')}
+                aria-label={t('form.raw')}
+                onChange={event => update({ rawText: event.target.value, rawRule: event.target.value.includes('\n') ? 'rrule' : form.rawRule })}
+              />
+              <p className="dsh-st-field-hint">{t('form.rawHint')}</p>
+            </>
+          )}
         </div>
 
         {form.scheduleKind === 'weekly' && (
@@ -230,76 +201,53 @@ export function CreateModal({
         )}
 
         <div className="dsh-st-field">
+          {t('form.target')}
+          <MenuSelect value={form.targetKind} options={targetOptions} onChange={value => update({ targetKind: value })} />
+        </div>
+
+        <div className="dsh-st-field">
           <span>{t('form.prompt')}</span>
           <div className="dsh-st-prompt-card">
-            <textarea ref={promptRef} value={form.prompt} placeholder={t('form.promptPlaceholder')} onChange={event => { rememberCaret(); update({ prompt: event.target.value }) }} onSelect={rememberCaret} onClick={rememberCaret} onKeyUp={rememberCaret} />
+            <textarea ref={promptRef} value={form.prompt} placeholder={t('form.promptPlaceholder')} onChange={event => { rememberCaret(); update({ prompt: event.target.value })}} onSelect={rememberCaret} onClick={rememberCaret} onKeyUp={rememberCaret} />
             {references.length > 0 && mention !== null && <div className="dsh-st-reference-menu" role="listbox">
-              {references.map(item => <button key={`${item.sessionId ?? 'file'}:${item.path}`} type="button" onMouseDown={event => event.preventDefault()} onClick={() => insertReference(item)}><span>{item.sessionId === undefined ? (item.directory ? 'folder' : 'file') : 'session'}</span><span>{item.path}{item.directory ? '/' : ''}</span></button>)}
+              {references.map(item => <button key={item.id} type="button" onMouseDown={event => event.preventDefault()} onClick={() => insertReference(item)}><span>session</span><span>{item.title ?? item.id}</span></button>)}
             </div>}
             <div className="dsh-st-composer">
               <div className="dsh-st-composer-left">
-                <MenuPanel ghost up label={<><FolderIcon width={14} height={14} />{workspace?.title || t('form.workspace')}</>}>
-                  {workspaces.length === 0 && <div className="dsh-st-select-empty">{t('form.error.workspace')}</div>}
-                  {workspaces.map(item => (
-                    <MenuRow
-                      key={item.id}
-                      icon={<FolderIcon width={14} height={14} />}
-                      label={item.title}
-                      active={item.id === form.workspaceId}
-                      onClick={() => update({ workspaceId: item.id })}
+                {!sessionTarget && (
+                  <>
+                    <MenuPanel ghost up label={<><FolderIcon width={14} height={14} />{workspace?.title || (looksLikePath(form.workspaceId) ? form.workspaceId : t('form.workspaceDefault'))}</>}>
+                      <MenuRow
+                        icon={<FolderIcon width={14} height={14} />}
+                        label={t('form.workspaceDefault')}
+                        active={form.workspaceId === ''}
+                        onClick={() => update({ workspaceId: '' })}
+                      />
+                      {workspaceOptions.map(item => (
+                        <MenuRow
+                          key={item.id}
+                          icon={<FolderIcon width={14} height={14} />}
+                          label={item.title}
+                          hint={item.path}
+                          active={item.id === form.workspaceId}
+                          onClick={() => update({ workspaceId: item.id })}
+                        />
+                      ))}
+                    </MenuPanel>
+                    <MenuSelect
+                      pill
+                      up
+                      icon={<PresetIcon width={14} height={14} />}
+                      value={presetOptions.some(option => option.value === form.agentPreset) ? form.agentPreset : ''}
+                      options={presetOptions}
+                      onChange={value => update({ agentPreset: value })}
                     />
-                  ))}
-                </MenuPanel>
-                <MenuPanel ghost up label={<><SparkleIcon width={14} height={14} />{t('form.skills')}</>}>
-                  {skills.length === 0 && <div className="dsh-st-select-empty">{t('form.skillsEmpty')}</div>}
-                  {skills.map(item => (
-                    <MenuRow
-                      key={item.id}
-                      icon={<SparkleIcon width={14} height={14} />}
-                      label={item.name}
-                      onClick={() => insertSkill(item)}
-                    />
-                  ))}
-                </MenuPanel>
-                <MenuSelect
-                  pill
-                  up
-                  icon={<ShieldIcon width={14} height={14} />}
-                  value={form.permission}
-                  options={permissions.map(option => ({
-                    value: option.value,
-                    label: permissionLabel(option, t),
-                    icon: <ShieldIcon width={14} height={14} />,
-                  }))}
-                  onChange={choosePermission}
-                />
-                <MenuSelect
-                  pill
-                  up
-                  icon={<PresetIcon width={14} height={14} />}
-                  value={form.agentPreset}
-                  options={presets.filter(option => option.broken === undefined).map(option => ({
-                    value: option.id,
-                    label: option.name,
-                    icon: <PresetIcon width={14} height={14} />,
-                  }))}
-                  onChange={value => update({ agentPreset: value })}
-                />
-              </div>
-              <div className="dsh-st-composer-right">
-                <ModelPicker
-                  modelT={modelT}
-                  models={models}
-                  failures={modelFailures}
-                  modelKey={form.modelKey}
-                  reasoningEffort={form.reasoningEffort}
-                  onSelection={(modelKey, reasoningEffort) => update({ modelKey, reasoningEffort })}
-                />
+                  </>
+                )}
               </div>
             </div>
           </div>
         </div>
-
 
         {validationError !== undefined && <p className="dsh-st-error">{validationError}</p>}
         <div className="dsh-st-modal-actions">
@@ -308,200 +256,10 @@ export function CreateModal({
         </div>
       </form>
       <div className="dsh-st-flyout-root" ref={setMenuHost} />
-      <RiskConfirmation
-        open={confirmingPermission !== undefined}
-        title={permissionT('confirm.title')}
-        description={permissionT('confirm.description')}
-        acknowledgeLabel={permissionT('confirm.acknowledge')}
-        cancelLabel={permissionT('confirm.cancel')}
-        confirmLabel={permissionT('confirm.enable')}
-        acknowledged={fullAccessAcknowledged}
-        onAcknowledgedChange={setFullAccessAcknowledged}
-        onCancel={cancelFullAccessConfirmation}
-        onConfirm={confirmFullAccess}
-      />
       </MenuHostProvider>
     </div>
   )
 }
-
-function ModelPicker({
-  modelT, models, failures, modelKey, reasoningEffort, onSelection,
-}: {
-  readonly modelT: ModelTranslate
-  readonly models: readonly ModelOption[]
-  readonly failures: readonly ModelCatalogFailure[]
-  readonly modelKey: string
-  readonly reasoningEffort: string
-  readonly onSelection: (modelKey: string, reasoningEffort: string) => void
-}): JSX.Element {
-  const menu = useMenuState()
-  const [pane, setPane] = useState<'root' | 'model' | 'effort'>('root')
-  const selected = models.find(item => `${item.provider}::${item.model}` === modelKey)
-  const reasoning = selected?.reasoning
-  const effectiveEffort = reasoningEffort === 'none'
-    ? reasoning?.defaultEffort
-    : reasoningEffort
-  const effortLabel = reasoning === undefined
-    ? undefined
-    : effectiveEffort === undefined
-      ? modelT('effort.providerDefault')
-      : reasoning.efforts.find(item => item.id === effectiveEffort)?.name ?? effectiveEffort
-  const trigger = selected?.label ?? modelT('trigger.fallback')
-  const modelGroups = Array.from(models.reduce((groups, item) => {
-    const group = groups.get(item.provider) ?? { label: item.providerLabel, models: [] }
-    group.models.push(item)
-    groups.set(item.provider, group)
-    return groups
-  }, new Map<string, { label: string; models: ModelOption[] }>()))
-
-  useEffect(() => {
-    if (!menu.open) return
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      event.stopPropagation()
-      event.stopImmediatePropagation()
-      if (pane !== 'root') setPane('root')
-      else menu.setOpen(false)
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => { window.removeEventListener('keydown', onKey, true) }
-  }, [menu.open, menu.setOpen, pane])
-
-  const selectModel = (item: ModelOption): void => {
-    onSelection(
-      `${item.provider}::${item.model}`,
-      item.reasoning?.defaultEffort ?? 'none',
-    )
-    menu.setOpen(false)
-    setPane('root')
-  }
-
-  const selectEffort = (effort: string): void => {
-    onSelection(modelKey, effort)
-    menu.setOpen(false)
-    setPane('root')
-  }
-
-  return (
-    <div className={`dsh-st-model-select${menu.open ? " is-open" : ""}`} ref={menu.root}>
-      <button
-        type="button"
-        className="dsh-st-model-select-trigger"
-        aria-label={selected === undefined
-          ? modelT('trigger.selectAria')
-          : effortLabel === undefined
-            ? modelT('trigger.aria', { model: selected.label })
-            : modelT('trigger.ariaEffort', { model: selected.label, effort: effortLabel })}
-        onMouseDown={event => event.stopPropagation()}
-        onClick={() => {
-          if (menu.open) {
-            menu.setOpen(false)
-            return
-          }
-          setPane('root')
-          menu.setOpen(true)
-        }}
-      >
-        <span>{trigger}</span>
-        {effortLabel !== undefined && <span className="dsh-st-model-trigger-effort">{effortLabel}</span>}
-        <ChevronDownIcon className={`dsh-st-model-trigger-chevron${menu.open ? ' is-open' : ''}`} />
-      </button>
-      <MenuPopup open={menu.open} anchor={menu.root} menuRef={menu.menu} up end className="dsh-st-model-select-menu is-up is-end" ariaLabel={modelT('menu.aria')}>
-        {pane === 'root' && (
-          <>
-            <MenuRow
-              kv
-              label={modelT('menu.model')}
-              hint={selected?.label ?? modelT('trigger.fallback')}
-              chevron
-              onClick={() => setPane('model')}
-            />
-            {reasoning !== undefined && (
-              <MenuRow
-                kv
-                label={modelT('menu.effort')}
-                hint={effortLabel ?? modelT('effort.providerDefault')}
-                chevron
-                onClick={() => setPane('effort')}
-              />
-            )}
-          </>
-        )}
-        {pane === 'model' && (
-          <>
-            {failures.map(failure => (
-              <div key={failure.provider} className="dsh-st-model-warning">
-                {modelT('warning.groupLoad', { name: failure.providerLabel, message: failure.message })}
-              </div>
-            ))}
-            {modelGroups.map(([provider, group]) => (
-          <section key={provider} role="group" aria-label={group.label} className="dsh-st-model-group">
-            <div className="dsh-st-model-group-title">{group.label}</div>
-            {group.models.map(item => {
-              const value = `${item.provider}::${item.model}`
-              return (
-                <button
-                  key={value}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={value === modelKey}
-                  className="dsh-st-model-option"
-                  title={item.label}
-                  onClick={() => selectModel(item)}
-                >
-                  <span className="dsh-st-model-option-copy">
-                    <span className="dsh-st-model-name">{item.label}</span>
-                    {item.description !== undefined && <span className="dsh-st-model-description">{item.description}</span>}
-                  </span>
-                  <span className="dsh-st-model-check">{value === modelKey && <CheckOutlineIcon width={16} height={16} />}</span>
-                </button>
-              )
-            })}
-          </section>
-            ))}
-            {modelGroups.length === 0 && failures.length === 0 && <div className="dsh-st-model-empty">{modelT('empty.models')}</div>}
-          </>
-        )}
-        {pane === 'effort' && reasoning !== undefined && (
-          <>
-            {reasoning.defaultEffort === undefined && (
-              <button
-                type="button"
-                role="menuitemradio"
-                aria-checked={reasoningEffort === 'none'}
-                className="dsh-st-model-option"
-                onClick={() => selectEffort('none')}
-              >
-                <span className="dsh-st-model-option-copy"><span className="dsh-st-model-name">{modelT('effort.providerDefault')}</span></span>
-                <span className="dsh-st-model-check">{reasoningEffort === 'none' && <CheckOutlineIcon width={16} height={16} />}</span>
-              </button>
-            )}
-            {reasoning.efforts.map(item => (
-              <button
-                key={item.id}
-                type="button"
-                role="menuitemradio"
-                aria-checked={effectiveEffort === item.id}
-                className="dsh-st-model-option"
-                onClick={() => selectEffort(item.id)}
-              >
-                <span className="dsh-st-model-option-copy">
-                  <span className="dsh-st-model-name">{item.name}</span>
-                  {item.description !== undefined && <span className="dsh-st-model-description">{item.description}</span>}
-                </span>
-                <span className="dsh-st-model-check">{effectiveEffort === item.id && <CheckOutlineIcon width={16} height={16} />}</span>
-              </button>
-            ))}
-            {reasoning.efforts.length === 0 && reasoning.defaultEffort !== undefined && <div className="dsh-st-model-empty">{modelT('empty.efforts')}</div>}
-          </>
-        )}
-      </MenuPopup>
-    </div>
-  )
-}
-
 
 function TimeSelect({
   value,

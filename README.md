@@ -2,7 +2,7 @@
 
   # DSH Automation
 
-  **Run standalone coding tasks on a schedule in DeepSeek Harness**
+  **A front-end extension for DeepSeek Harness scheduled tasks, next to Project Sessions in the sidebar**
 
   [简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md) · [Apache-2.0](LICENSE)
 
@@ -17,13 +17,26 @@ DSH Automation is a community-maintained [DeepSeek Harness](https://github.com/d
 
 Derived from an Apache-2.0 licensed original, [@michengai/dsh-automation](https://github.com/MichengAI/dsh-automation); see [NOTICE](NOTICE).
 
+Since 0.6.0 this plugin no longer ships a scheduler. It is a **front-end extension** for the built-in scheduled tasks: scheduling, delivery, storage, and the model tools (`schedule_create` / `schedule_list` / `schedule_view` / `schedule_edit`) come from DSH's own `dsh-schedule`; this plugin only provides the UI.
+
 ## Features
 
-- **Scheduled coding tasks** — each run starts a fresh Agent and Session.
-- **Full schedule control** — once, hourly, daily, weekly, monthly, interval, and custom every-N-days.
-- **Dual entry** — manage tasks from **Settings → Scheduled Tasks** or by describing them in any chat.
-- **Workspace scoping** — pick the workspace, model, skills, and any Host permission preset.
-- **Durable history** — every run status is recorded and filterable.
+- **Scheduled Tasks sidebar tab** — beside Project Sessions, grouped by task with the conversations each delivery created; search, run now, pause/resume, delete, and archive a whole group.
+- **Conversations stay in place** — conversations created by scheduled tasks appear only under Scheduled Tasks instead of cluttering Project Sessions; tasks that deliver into your own conversation leave it where it is.
+- **Collapses the built-in Automations nav row** — the official page stays reachable from the sidebar's More menu.
+- **Create and edit in place** — no jump to the official page; time rules map one-to-one onto the official typed timings, and complex RRULEs created by the Agent are kept as written.
+- **Settings → Scheduled Tasks** — task cards and delivery records; you can also describe the work in any conversation and let the Agent create it.
+
+## Requirements
+
+- DSH 0.3.x (`engines.dsh: ^0.3.0-rc.4`).
+- The built-in `schedule` and `ui-schedule` plugins stay enabled; this plugin no longer disables them.
+
+## Upgrading from 0.5.x
+
+- The Host service, the `automation_create` / `automation_manage` tools, and the `/dsh-automation` RPC are gone; use the official `schedule_*` tools instead.
+- The legacy `dsh_automation` storage (tasks and run records) and `dsh-automation-session-*` conversations are no longer read; migrate or delete them before upgrading.
+- Tasks no longer carry a permission boundary, model/reasoning-effort, or skills selection; the official API only lets a task choose the working directory and the Agent preset of the conversations it creates.
 
 ## Installation
 
@@ -36,7 +49,7 @@ dsh plugin --profile web add @lyhue1991/dsh-automation@latest --registry=https:/
 dsh --profile web --dump-config
 ```
 
-Restart DSH Web and hard-refresh the browser. Pin a version with `@0.1.0` instead of `@latest` when needed.
+Restart DSH Web and hard-refresh the browser. Pin a version with `@0.6.0` instead of `@latest` when needed.
 
 From source (requires Node.js 22.19+), clone the repo, then:
 

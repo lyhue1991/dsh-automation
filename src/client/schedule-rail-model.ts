@@ -2,25 +2,9 @@
 
 import type { ClientContext } from './contracts.js'
 
-export const AUTOMATION_SESSION_PREFIX = 'dsh-automation-session-'
 export const NATIVE_SIDEBAR_TAB_KEY = 'dsh-automation.sidebar-tab'
 /** 与官方工作区会话树一致：默认只展示最新 5 条，其余临时展开。 */
 export const COLLAPSED_SCHEDULED_SESSION_LIMIT = 5
-
-/** 定时任务会话组的折叠视图：超过上限时默认只显示前 limit 条，展开后显示全部。 */
-export function scheduledSessionsView<T>(
-  sessions: readonly T[],
-  expanded: boolean,
-  limit: number = COLLAPSED_SCHEDULED_SESSION_LIMIT,
-): { readonly visible: readonly T[]; readonly hiddenCount: number; readonly expandable: boolean } {
-  const hiddenCount = Math.max(0, sessions.length - limit)
-  const expandable = hiddenCount > 0
-  return {
-    visible: expanded || !expandable ? sessions : sessions.slice(0, limit),
-    hiddenCount,
-    expandable,
-  }
-}
 
 /**
  * 宿主工作区插槽往往不透传 archiveSession（官方侧栏靠 slot 注入归档能力），
@@ -49,6 +33,8 @@ export interface ScheduleRailSession {
   readonly running: boolean
   readonly status: string
   readonly label: string
+  /** 同一个投递会话最近一次投递的时间（ISO）。 */
+  readonly latestAt?: string
 }
 
 export interface ScheduleRailGroup {
@@ -57,12 +43,12 @@ export interface ScheduleRailGroup {
   readonly sessions: readonly ScheduleRailSession[]
 }
 
+/** 投递记录里侧栏树需要的字段。 */
 export interface ScheduleRunLike {
   readonly automationId: string
-  readonly automationName?: string
   readonly sessionId?: string
   readonly status: string
-  readonly startedAt?: string
+  readonly deliveredAt?: string
   readonly scheduledFor: string
 }
 
@@ -74,7 +60,6 @@ export interface NativeSessionLike {
   readonly origin?: string
   readonly updatedAt?: number | string
   readonly running?: boolean
-  readonly runStatus?: string
 }
 
 export interface NativeWorkspaceLike {
@@ -87,8 +72,14 @@ export interface NativeWorkspaceLike {
 
 export type NativeSidebarTab = 'tasks' | 'channels' | 'schedule'
 
-export { formatRunStamp } from '../run-title.js'
-import { formatRunStamp } from '../run-title.js'
+/** 定时执行会话的展示时间：`YYYY-MM-DD HH:mm`。 */
+export function formatRunStamp(iso: string): string {
+  const value = new Date(iso)
+  if (Number.isNaN(value.getTime())) return iso
+  const date = `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`
+  const time = `${String(value.getHours()).padStart(2, '0')}:${String(value.getMinutes()).padStart(2, '0')}`
+  return `${date} ${time}`
+}
 
 /** 定时会话标题复刻任务树：优先用 Session 真实标题，没有再用执行时间兜底。 */
 export function scheduledSessionTitle(liveTitle: string | undefined, fallbackLabel: string): string {
@@ -102,47 +93,57 @@ export function sessionUpdatedAtIso(value: number | string | undefined, fallback
   return fallback
 }
 
+/** 定时任务会话组的折叠视图：超过上限时默认只显示前 limit 条，展开后显示全部。 */
+export function scheduledSessionsView<T>(
+  sessions: readonly T[],
+  expanded: boolean,
+  limit: number = COLLAPSED_SCHEDULED_SESSION_LIMIT,
+): { readonly visible: readonly T[]; readonly hiddenCount: number; readonly expandable: boolean } {
+  const hiddenCount = Math.max(0, sessions.length - limit)
+  const expandable = hiddenCount > 0
+  return {
+    visible: expanded || !expandable ? sessions : sessions.slice(0, limit),
+    hiddenCount,
+    expandable,
+  }
+}
+
+/**
+ * 按任务分组投递会话：组 = 官方任务，会话按最近投递时间从新到旧。
+ * 同一会话被多次投递（session / 已转换的 new_once 目标，或多次手动触发）只保留一行，
+ * 否则每次投递都会在侧栏多出一个看起来像新会话的重复行。
+ */
 export function groupScheduledSessions(
   automations: readonly { readonly id: string; readonly name: string }[],
   runs: readonly ScheduleRunLike[],
-  includeOrphanRuns = true,
 ): ScheduleRailGroup[] {
-  const nameById = new Map<string, string>()
-  for (const item of automations) nameById.set(item.id, item.name)
-  for (const run of runs) {
-    const stored = (run.automationName || '').trim()
-    if (stored !== '' && stored !== run.automationId && !nameById.has(run.automationId)) {
-      nameById.set(run.automationId, stored)
+  return automations.map(({ id, name }) => {
+    const latest = new Map<string, { readonly run: ScheduleRunLike; readonly stamp: number; readonly running: boolean }>()
+    for (const run of runs) {
+      if (run.automationId !== id || run.sessionId === undefined || run.sessionId === '') continue
+      const stamp = Date.parse(run.deliveredAt ?? run.scheduledFor)
+      const current = latest.get(run.sessionId)
+      if (current === undefined || stamp > current.stamp) {
+        latest.set(run.sessionId, {
+          run,
+          stamp: Number.isFinite(stamp) ? stamp : 0,
+          running: run.status === 'running',
+        })
+      } else if (run.status === 'running' && !current.running) {
+        // 保持最近一次投递的时间/标签，但同一会话任一条仍在运行就继续显示运行态。
+        latest.set(run.sessionId, { ...current, running: true })
+      }
     }
-  }
-  const ids: string[] = []
-  const seen = new Set<string>()
-  for (const item of automations) {
-    if (seen.has(item.id)) continue
-    ids.push(item.id)
-    seen.add(item.id)
-  }
-  for (const run of runs) {
-    if (!includeOrphanRuns || run.sessionId === undefined || run.sessionId === '' || seen.has(run.automationId)) continue
-    ids.push(run.automationId)
-    seen.add(run.automationId)
-  }
-  return ids.map((id) => {
-    const name = nameById.get(id) ?? id
-    return {
-      id,
-      name,
-      sessions: runs
-        .filter(run => run.automationId === id && run.sessionId !== undefined && run.sessionId !== '')
-        .slice()
-        .sort((left, right) => Date.parse(right.startedAt ?? right.scheduledFor) - Date.parse(left.startedAt ?? left.scheduledFor))
-        .map(run => ({
-          id: run.sessionId as string,
-          running: run.status === 'running' || run.status === 'queued',
-          status: run.status,
-          label: formatRunStamp(run.startedAt ?? run.scheduledFor) + ' - ' + name,
-        })),
-    }
+    const sessions = [...latest.entries()]
+      .sort((left, right) => right[1].stamp - left[1].stamp)
+      .map(([sessionId, { run, running }]) => ({
+        id: sessionId,
+        running,
+        status: running ? 'running' : run.status,
+        label: formatRunStamp(run.deliveredAt ?? run.scheduledFor) + ' - ' + name,
+        latestAt: run.deliveredAt ?? run.scheduledFor,
+      }))
+    return { id, name, sessions }
   })
 }
 
@@ -161,7 +162,7 @@ export interface TaskOverviewRow {
   readonly lastSessionId?: string
 }
 
-/** 任务总览：每个定义一行；最近一次留有会话的运行决定该行是否可点开。 */
+/** 任务总览：每个任务一行；最近一次留有会话的投递决定该行是否可点开。 */
 export function deriveTaskOverviewRows(
   automations: readonly OverviewAutomationLike[],
   runs: readonly ScheduleRunLike[],
@@ -170,8 +171,8 @@ export function deriveTaskOverviewRows(
   for (const run of runs) {
     if (run.sessionId === undefined || run.sessionId === '') continue
     const current = lastByAutomation.get(run.automationId)
-    const stamp = Date.parse(run.startedAt ?? run.scheduledFor)
-    const currentStamp = current === undefined ? Number.NaN : Date.parse(current.startedAt ?? current.scheduledFor)
+    const stamp = Date.parse(run.deliveredAt ?? run.scheduledFor)
+    const currentStamp = current === undefined ? Number.NaN : Date.parse(current.deliveredAt ?? current.scheduledFor)
     if (current === undefined || stamp >= currentStamp) lastByAutomation.set(run.automationId, run)
   }
   return automations.map(item => {
@@ -186,7 +187,7 @@ export function deriveTaskOverviewRows(
   })
 }
 
-/** 归档中的、以及宿主已经不认识的 Session，都不应再出现在定时页。 */
+/** 归档中的、以及宿主已经不认识的会话，都不应再出现在定时页。 */
 export function keepScheduledSessionLink(
   sessionId: string | undefined,
   archived: ReadonlySet<string>,
@@ -194,11 +195,10 @@ export function keepScheduledSessionLink(
 ): boolean {
   if (sessionId === undefined || sessionId === '') return false
   if (archived.has(sessionId)) return false
-  // 自动化运行记录是定时栏的权威来源；宿主 Session 列表更新存在短暂延迟。
-  if (sessionId.startsWith(AUTOMATION_SESSION_PREFIX)) return true
   if (presentIds === undefined) return true
   return presentIds.has(sessionId)
 }
+
 export function collectScheduledSessionIds(runs: readonly { readonly sessionId?: string | null }[] | undefined): Set<string> {
   const ids = new Set<string>()
   for (const run of runs ?? []) {
@@ -208,29 +208,27 @@ export function collectScheduledSessionIds(runs: readonly { readonly sessionId?:
   return ids
 }
 
-
-const AUTOMATION_TITLE_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/
-
-/** 任务树要藏的定时会话：前缀、仍挂在定时快照上，或标题是定时跑出来的时间戳。 */
-export function isAutomationSidebarSession(id: string, item?: NativeSessionLike, scheduledIds: ReadonlySet<string> = new Set()): boolean {
-  if (id.startsWith(AUTOMATION_SESSION_PREFIX) || scheduledIds.has(id)) return true
-  const title = String(item?.title ?? item?.displayTitle ?? '')
-  return AUTOMATION_TITLE_RE.test(title)
+/**
+ * 任务树要藏的会话：由定时任务创建的会话（见 `hiddenSessionIds`），以及频道会话。
+ * 投递到用户已有会话的任务不在此列，那些会话本来就是用户自己的。
+ */
+export function isHiddenSidebarSessionId(id: string, hiddenIds: ReadonlySet<string> = new Set()): boolean {
+  return id.startsWith('im:') || hiddenIds.has(id)
 }
-export function isNativeTaskSession(item: NativeSessionLike | undefined, scheduledIds: ReadonlySet<string> = new Set()): boolean {
+
+export function isNativeTaskSession(item: NativeSessionLike | undefined, hiddenIds: ReadonlySet<string> = new Set()): boolean {
   if (item === undefined || item.blank === true) return false
   if (item.origin === 'im' || item.origin === 'subagent') return false
   const id = item.id ?? ''
   if (id.startsWith('im:')) return false
-  if (isAutomationSidebarSession(id, item, scheduledIds)) return false
-  return true
+  return !hiddenIds.has(id)
 }
 
 export function groupNativeTaskSessions(
   sessions: { readonly ids?: readonly string[]; readonly byId?: Record<string, NativeSessionLike> },
   workspaces: { readonly items?: readonly NativeWorkspaceLike[]; readonly archivedSessionIds?: readonly string[] } | undefined,
   ungroupedLabel: string,
-  scheduledIds: ReadonlySet<string> = new Set(),
+  hiddenIds: ReadonlySet<string> = new Set(),
 ): { readonly id: string; readonly label: string; readonly sessions: readonly NativeSessionLike[] }[] {
   const byId = sessions.byId ?? {}
   const archived = new Set(workspaces?.archivedSessionIds ?? [])
@@ -239,7 +237,7 @@ export function groupNativeTaskSessions(
   for (const workspace of workspaces?.items ?? []) {
     const items = (workspace.sessionIds ?? [])
       .map(id => byId[id])
-      .filter((item): item is NativeSessionLike => item !== undefined && item.id !== undefined && isNativeTaskSession(item, scheduledIds) && !archived.has(item.id))
+      .filter((item): item is NativeSessionLike => item !== undefined && item.id !== undefined && isNativeTaskSession(item, hiddenIds) && !archived.has(item.id))
     for (const item of items) {
       if (item.id !== undefined) assigned.add(item.id)
     }
@@ -253,7 +251,7 @@ export function groupNativeTaskSessions(
   }
   const ungrouped = (sessions.ids ?? [])
     .map(id => byId[id])
-    .filter((item): item is NativeSessionLike => item !== undefined && item.id !== undefined && !assigned.has(item.id) && isNativeTaskSession(item, scheduledIds) && !archived.has(item.id))
+    .filter((item): item is NativeSessionLike => item !== undefined && item.id !== undefined && !assigned.has(item.id) && isNativeTaskSession(item, hiddenIds) && !archived.has(item.id))
   if (ungrouped.length > 0) groups.push({ id: '', label: ungroupedLabel, sessions: ungrouped })
   return groups
 }
@@ -263,15 +261,13 @@ export function readNativeSidebarTab(raw: string | null): NativeSidebarTab {
   return 'tasks'
 }
 
-
-/** 协作页签（频道/定时）以 registry 为准，不能因 sidebar.channels slot 未就绪就把点击打回任务。 */
-
 /** 只有当前会话变了才跟随切页签，避免点「定时」时被频道/任务会话打回去闪烁。 */
 export function shouldFollowSessionTab(previousCurrent: string | null | undefined, current: string | null | undefined): boolean {
   const prev = previousCurrent ?? ''
   const next = current ?? ''
   return next !== '' && prev !== next
 }
+
 export function ownedSidebarTabIds(input: {
   readonly extraTabIds: readonly string[]
   readonly channelsReady: boolean
@@ -295,13 +291,14 @@ export function resolveVisibleSidebarTab(input: {
   if (input.tab === 'channels' && !input.channelsReady) return 'tasks'
   return input.tab
 }
-export function tabForSessionId(sessionId: string | null | undefined, scheduledIds?: ReadonlySet<string>): NativeSidebarTab | undefined {
+
+/** 当前会话属于哪个页签：定时任务创建的会话归「定时」，频道会话归「频道」。 */
+export function tabForSessionId(sessionId: string | null | undefined, hiddenIds?: ReadonlySet<string>): NativeSidebarTab | undefined {
   if (sessionId === undefined || sessionId === null || sessionId === '') return undefined
-  if (scheduledIds !== undefined ? scheduledIds.has(sessionId) : sessionId.startsWith(AUTOMATION_SESSION_PREFIX)) return 'schedule'
+  if (hiddenIds?.has(sessionId) === true) return 'schedule'
   if (sessionId.startsWith('im:')) return 'channels'
   return undefined
 }
-
 
 export interface SessionListState {
   readonly ids?: readonly string[]
@@ -312,24 +309,21 @@ export interface SessionListState {
 const taskFilterCache = new WeakMap<object, { key: string; result: object }>()
 const workspaceFilterCache = new WeakMap<object, { key: string; result: object }>()
 
-function scheduledCacheKey(scheduledIds: ReadonlySet<string>): string {
-  if (scheduledIds.size === 0) return ''
-  return [...scheduledIds].sort().join('\0')
+function hiddenCacheKey(hiddenIds: ReadonlySet<string>): string {
+  if (hiddenIds.size === 0) return ''
+  return [...hiddenIds].sort().join('\0')
 }
 
-export function filterTaskSessionState<T extends SessionListState>(state: T | undefined, scheduledIds: ReadonlySet<string> = new Set()): T {
+export function filterTaskSessionState<T extends SessionListState>(state: T | undefined, hiddenIds: ReadonlySet<string> = new Set()): T {
   const src = (state ?? { ids: [], byId: {}, current: null }) as T
-  const key = scheduledCacheKey(scheduledIds)
+  const key = hiddenCacheKey(hiddenIds)
   if (typeof src === 'object' && src !== null) {
     const hit = taskFilterCache.get(src)
     if (hit !== undefined && hit.key === key) return hit.result as T
   }
-  const ids = (src.ids ?? []).filter((id) => {
-    const value = String(id)
-    return !value.startsWith('im:') && !isAutomationSidebarSession(value, src.byId?.[value], scheduledIds)
-  })
+  const ids = (src.ids ?? []).filter(id => !isHiddenSidebarSessionId(String(id), hiddenIds))
   const unchanged = ids.length === (src.ids ?? []).length
-  const result = unchanged ? src : { ...src, ids, byId: Object.fromEntries(ids.map((id) => [id, src.byId?.[id]]).filter((entry) => entry[1] !== undefined)) }
+  const result = unchanged ? src : { ...src, ids, byId: Object.fromEntries(ids.map(id => [id, src.byId?.[id]]).filter(entry => entry[1] !== undefined)) }
   if (typeof src === 'object' && src !== null) taskFilterCache.set(src, { key, result })
   return result
 }
@@ -339,75 +333,38 @@ export interface WorkspaceListState {
   readonly archivedSessionIds?: readonly string[]
 }
 
-export function openScheduledSession(
-  id: string,
-  openRuntime?: (sessionId: string) => void,
-  openHost?: (sessionId: string) => void,
-): boolean {
-  if (id === '') return false
-  const attempts = id.startsWith(AUTOMATION_SESSION_PREFIX) || id.startsWith('im:')
-    ? [openRuntime, openHost]
-    : [openHost, openRuntime]
-  for (const attempt of attempts) {
-    if (typeof attempt !== 'function') continue
-    try {
-      attempt(id)
-      return true
-    } catch {
-      // 列表里有、宿主会话簿还没收录时，换下一个打开入口。
-    }
-  }
-  return false
-}
-
 export interface EnsureOpenScheduledSessionInput {
   readonly id: string
-  readonly adopt?: (sessionId: string) => Promise<void>
-  readonly resume?: (sessionId: string) => Promise<boolean>
   readonly listed?: (sessionId: string) => boolean
   readonly refresh?: () => Promise<void>
-  readonly openRuntime?: (sessionId: string) => void
-  readonly openHost?: (sessionId: string) => void
+  readonly open: (sessionId: string) => void
 }
 
-/** 先把会话挂回工作区并刷新客户端会话簿，再打开；避免侧栏能看见、点下去却 unknown session。 */
+/** 先刷新客户端会话簿再打开；避免侧栏能看见、点下去却 unknown session。 */
 export async function ensureOpenScheduledSession(input: EnsureOpenScheduledSessionInput): Promise<boolean> {
   const id = input.id.trim()
   if (id === '') return false
-  await input.adopt?.(id).catch(() => undefined)
-  let resumed = true
-  if (input.resume !== undefined) {
-    resumed = await input.resume(id).catch(() => false)
-  }
-  const listed = (): boolean => input.listed?.(id) === true
-  if (!listed() && input.refresh !== undefined) {
+  if (input.listed?.(id) !== true && input.refresh !== undefined) {
     await input.refresh().catch(() => undefined)
   }
-  // A failed cold resume must not select the dead runtime session again. The
-  // host opener owns the stable read-only history fallback in that case.
-  if (resumed && openScheduledSession(id, input.openRuntime, input.openHost)) return true
-  if (input.refresh !== undefined) {
-    await input.refresh().catch(() => undefined)
+  try {
+    input.open(id)
+    return true
+  } catch {
+    return false
   }
-  return resumed
-    ? openScheduledSession(id, input.openRuntime, input.openHost)
-    : openScheduledSession(id, undefined, input.openHost)
 }
 
-export function isHiddenSidebarSessionId(id: string, scheduledIds: ReadonlySet<string> = new Set()): boolean {
-  return id.startsWith('im:') || isAutomationSidebarSession(id, undefined, scheduledIds)
-}
-
-export function filterWorkspaceListState<T extends WorkspaceListState>(state: T | undefined, scheduledIds: ReadonlySet<string> = new Set()): T {
+export function filterWorkspaceListState<T extends WorkspaceListState>(state: T | undefined, hiddenIds: ReadonlySet<string> = new Set()): T {
   const src = (state ?? { items: [], archivedSessionIds: [] }) as T
-  const key = scheduledCacheKey(scheduledIds)
+  const key = hiddenCacheKey(hiddenIds)
   if (typeof src === 'object' && src !== null) {
     const hit = workspaceFilterCache.get(src)
     if (hit !== undefined && hit.key === key) return hit.result as T
   }
   let changed = false
   const items = (src.items ?? []).map((workspace) => {
-    const sessionIds = (workspace.sessionIds ?? []).filter(sid => !isHiddenSidebarSessionId(String(sid), scheduledIds))
+    const sessionIds = (workspace.sessionIds ?? []).filter(sid => !isHiddenSidebarSessionId(String(sid), hiddenIds))
     if (sessionIds.length !== (workspace.sessionIds ?? []).length) {
       changed = true
       return { ...workspace, sessionIds }
@@ -480,14 +437,6 @@ export function pickWrappableWorkspacesEntry(entries: readonly unknown[]): unkno
   }
   return undefined
 }
-
-
-
-
-
-
-
-
 
 export type WorkspaceGroupMode = 'workspace' | 'list'
 export type WorkspaceListSort = 'manual' | 'time'

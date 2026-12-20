@@ -1,6 +1,10 @@
-import { createElement, useEffect, type ComponentType } from 'react'
+import { createElement, useLayoutEffect, useEffect, useRef, type ComponentType } from 'react'
+import { MenuItemButton } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AutomationView } from './AutomationView.js'
-import type { ClientContext, NativeSwitcherProps, SessionSelector, WorkspaceSelector } from './contracts.js'
+import type { ClientContext, NativeSwitcherProps, SessionSelector, WorkspaceSelector, WorkspaceViewLike } from './contracts.js'
+import type { RemoteResult } from './schedule-runtime.js'
+import { createCreatedSessionRegistry, type KeyValueStorage } from './created-sessions.js'
+import { ClockIcon } from './icons.js'
 import { en, NS, zh } from './locales.js'
 import {
   attachNativeTabRegistry,
@@ -9,18 +13,23 @@ import {
   isForeignSidebarHost,
 } from './native-tabs.js'
 import { applyPrefillToDom, peekChatPrefill, subscribeChatPrefill, takeChatPrefill } from './prefill.js'
-import { createAutomationRuntime } from './runtime.js'
+import type { AgentPresetOption, WorkspaceOption } from './protocol.js'
+import { createScheduleRuntime } from './schedule-runtime.js'
 import { NativeScheduleSessionList } from './native-session-list.js'
 import { NativeScheduleShell } from './ScheduleRail.js'
-import { AUTOMATION_SESSION_PREFIX, ensureOpenScheduledSession, pickWrappableWorkspacesEntry, resolveArchiveSession, resolveOfficialTreeComponent } from './schedule-rail-model.js'
+import { ensureOpenScheduledSession, pickWrappableWorkspacesEntry, resolveArchiveSession, resolveOfficialTreeComponent } from './schedule-rail-model.js'
 import { installStyles } from './styles.js'
 
 export const name = 'dsh-automation-client'
-export const inject = ['slots', 'locale', 'connection', 'sessions', 'uiWorkspace']
+export const inject = ['slots', 'locale', 'remote', 'remote.schedule', 'remoteAccess', 'workspaces', 'sessions', 'uiWorkspace']
+
+/** 官方「自动化任务」面板在 `sidebar.panellist` 和 `main` 里的 id。 */
+const OFFICIAL_PANEL_ID = 'schedules'
+const HIDDEN_PANEL_ATTRIBUTE = 'data-dsh-automation-hidden-panel'
 
 type MutableSlotEntry = {
   component?: ComponentType<any>
-  options?: { id?: unknown }
+  options?: { id?: unknown; priority?: unknown }
 }
 
 type HostComponent = ComponentType<any> & {
@@ -30,8 +39,6 @@ type HostComponent = ComponentType<any> & {
   __dshAutomationOriginal?: ComponentType<any>
 }
 
-const SETTINGS_CLOCK_SVG = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true" data-dsh-schedule-icon="1"><path fill="currentColor" d="M8 1.15A6.85 6.85 0 1 0 8 14.85 6.85 6.85 0 0 0 8 1.15Zm0 1.4a5.45 5.45 0 1 1 0 10.9 5.45 5.45 0 0 1 0-10.9Z"/><path fill="currentColor" d="M8.62 4.35H7.28v4.2l3.02 1.78.67-1.13-2.35-1.39V4.35Z"/></svg>'
-
 function isSessionSelector(value: unknown): value is SessionSelector {
   return typeof value === 'function'
 }
@@ -40,59 +47,161 @@ function isWorkspaceSelector(value: unknown): value is WorkspaceSelector {
   return typeof value === 'function'
 }
 
-
-function installSettingsNavIcon(labels: () => readonly string[]): () => void {
-  const wanted = new Set(labels().map(item => item.trim()).filter(item => item !== ''))
-  const applyButton = (button: HTMLButtonElement): void => {
-    const text = (button.textContent ?? '').replace(/\s+/g, ' ').trim()
-    if (!wanted.has(text)) return
-    const svg = button.querySelector('svg')
-    if (svg === null || svg.getAttribute('data-dsh-schedule-icon') === '1') return
-    svg.outerHTML = SETTINGS_CLOCK_SVG
+function safeLocalStorage(): KeyValueStorage | undefined {
+  try {
+    return typeof window === 'undefined' ? undefined : window.localStorage
+  } catch {
+    return undefined
   }
-  const scan = (root: ParentNode): void => {
-    if (root instanceof HTMLButtonElement) applyButton(root)
-    for (const button of root.querySelectorAll?.('button') ?? []) applyButton(button as HTMLButtonElement)
-  }
-  scan(document)
-  const observer = new MutationObserver((mutations) => {
-    for (const mutation of mutations) {
-      const target = mutation.target instanceof Element ? mutation.target : mutation.target.parentElement
-      const owner = target?.closest('button')
-      if (owner instanceof HTMLButtonElement) applyButton(owner)
-      for (const node of mutation.addedNodes) {
-        if (node instanceof Element) scan(node)
-      }
-    }
-  })
-  observer.observe(document.documentElement, { childList: true, characterData: true, subtree: true })
-  return () => { observer.disconnect() }
 }
+
+function readWorkspaces(ctx: ClientContext): WorkspaceOption[] {
+  let items: readonly WorkspaceViewLike[] = []
+  try {
+    items = ctx.workspaces?.list?.getSnapshot()?.items ?? []
+  } catch {
+    items = []
+  }
+  const options: WorkspaceOption[] = []
+  for (const item of items) {
+    const id = item.workspaceId ?? item.id
+    const path = item.path ?? ''
+    if (id === undefined || path === '') continue
+    options.push({ id, title: item.title || path, path })
+  }
+  return options
+}
+
+/**
+ * 官方「自动化任务」导航行的替身：以更低优先级遮蔽它在 `sidebar.panellist`
+ * 里的那一格，挂载后把自己所在的行隐藏。侧栏仍然拥有这一行，「更多」菜单
+ * 也照常列出官方页面，所以只是收起导航行，不是摘掉官方入口。
+ */
+function OfficialPanelRow({ size }: { readonly size?: number }): JSX.Element {
+  const ref = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const element = ref.current
+    if (element === null) return
+    const row = element.closest('nav > div')
+    if (row instanceof HTMLElement) {
+      row.setAttribute(HIDDEN_PANEL_ATTRIBUTE, OFFICIAL_PANEL_ID)
+      row.style.display = 'none'
+    }
+  }, [])
+  return <span ref={ref} className="dsh-st-panel-cloaker"><ClockIcon width={size ?? 16} height={size ?? 16} /></span>
+}
+
+function SettingsSectionIcon({ size }: { readonly size?: number }): JSX.Element {
+  return <ClockIcon width={size ?? 16} height={size ?? 16} />
+}
+
+type PresetRoster = RemoteResult<{ readonly presets: readonly AgentPresetOption[] }>
+
+/**
+ * Agent 预设名册是可选能力。它不在 inject 列表里，所以不能写
+ * `ctx.remote.agentPresets`（Cordis 会拒绝读取未注入的服务属性），
+ * 每次读取时用 `ctx.get` 现取；取不到就当作没有预设。
+ */
+function readPresetRoster(ctx: ClientContext): Promise<PresetRoster> {
+  const roster = typeof ctx.get === 'function' ? ctx.get('remote.agentPresets') as { list(): Promise<PresetRoster> } | undefined : undefined
+  if (roster === undefined) return Promise.resolve({ ok: false, error: { code: 'gateway/invocation-unavailable', message: 'agent presets unavailable' } })
+  return roster.list()
+}
+
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => installStyles(), 'dsh-automation: styles')
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-automation: locale')
   const t = ctx.locale.bind(NS)
-  const permissionT = ctx.locale.bind('permission.access')
-  const modelT = ctx.locale.bind('model')
-  const runtime = createAutomationRuntime(ctx.connection.rpc)
-  const renderAutomationView = (closeSettings?: () => void) => {
-    const sessions = Object.entries(ctx.sessions?.list?.getSnapshot().byId ?? {}).map(([id, value]) => {
-      const item = value as { title?: string; cwd?: string; workspacePath?: string }
-      return { id, ...(item.title === undefined ? {} : { title: item.title }), ...(item.cwd === undefined && item.workspacePath === undefined ? {} : { cwd: item.cwd ?? item.workspacePath }) }
-    })
-    return createElement(AutomationView, { t, permissionT, modelT, runtime, rpc: ctx.connection.rpc, sessions, ...(closeSettings === undefined ? {} : { closeSettings }) })
-  }
-  ctx.effect(() => installSettingsNavIcon(() => [t('tab'), 'Scheduled tasks', '定时任务']), 'dsh-automation: settings icon')
+  const runtime = createScheduleRuntime({
+    schedule: ctx.remote.schedule,
+    presets: () => readPresetRoster(ctx),
+    workspaces: () => readWorkspaces(ctx),
+    registry: createCreatedSessionRegistry(safeLocalStorage()),
+  })
+  // 任务目录只在当前 Peer 可读时订阅；宿主在每次管理写入和投递后发出
+  // `schedule/changed`，连接重置后重新读取。
+  ctx.remoteAccess.whenAccess('schedule/catalog', function* () {
+    yield ctx.remote.$on('schedule/changed', () => { void runtime.refresh().catch(() => undefined) })
+    yield ctx.on('connection/reset', () => { void runtime.refresh().catch(() => undefined) })
+    void runtime.refresh().catch(() => undefined)
+  })
+  const openSession = createScheduledSessionOpener(ctx)
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section',
     id: 'scheduled-tasks',
     order: 28,
     locale: NS,
     label: () => t('tab'),
-    icon: 'schedule',
   }, function ScheduledTasksSettings(props: { close?: () => void }) {
-    return renderAutomationView(props.close)
+    const sessions = Object.entries(ctx.sessions?.list?.getSnapshot().byId ?? {}).map(([id, value]) => {
+      const item = value as { title?: string; displayTitle?: string }
+      const title = item.title ?? item.displayTitle
+      return { id, ...(title === undefined ? {} : { title }) }
+    })
+    return createElement(AutomationView, { t, runtime, openSession, sessions, ...(props.close === undefined ? {} : { closeSettings: props.close }) })
   }))
+  ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+    name: 'settings.section.icon',
+    id: 'scheduled-tasks',
+    locale: NS,
+  }, SettingsSectionIcon))
+  ctx.slots.inject('sidebar.panellist', () => {
+    let disposeShadow: (() => void) | undefined
+    const sync = (): void => {
+      // 必须读原始条目账本：`entriesOfSlot` 只返回遮蔽后的胜者，本插件自己的
+      // priority -1 遮蔽项会把官方条目从结果里挤掉，误判官方已卸载后反复
+      // 注册 / 注销，最终在微任务里死循环拖垮页面启动。
+      const official = readRawSlotEntries(ctx, 'sidebar.panellist').some(isOfficialPanelEntry)
+      if (official === (disposeShadow !== undefined)) return
+      if (!official) {
+        disposeShadow?.()
+        disposeShadow = undefined
+        return
+      }
+      try {
+        disposeShadow = ctx.slots.register({
+          name: 'sidebar.panellist',
+          id: OFFICIAL_PANEL_ID,
+          priority: -1,
+          order: 10,
+          locale: NS,
+          label: () => t('panel.official'),
+        }, OfficialPanelRow)
+      } catch (error) {
+        // 这一格已被别的插件以同样优先级遮蔽：官方入口保持对方的结果，
+        // 不能让整条 sidebar.panellist 注入失败而拖垮本插件的其余注册。
+        console.warn('[dsh-automation] 无法遮蔽官方「自动化任务」入口', error)
+      }
+    }
+    sync()
+    const unsub = typeof ctx.slots.subscribe === 'function' ? ctx.slots.subscribe('sidebar.panellist', sync) : () => undefined
+    return () => { unsub(); disposeShadow?.() }
+  })
+  // DSH 0.3 的「更多」菜单只列出未固定的面板；官方「自动化任务」行被隐藏后，
+  // 这里补一条等价入口，保证官方页面仍能从「更多」打开。
+  ctx.slots.inject('sidebar.panellist.actions', () => {
+    function OfficialPanelMenuAction(props: {
+      readonly entries?: readonly { readonly id?: string }[]
+      readonly onOpen?: (id: string) => void
+      readonly onDismiss?: () => void
+    }): JSX.Element | null {
+      const hasOfficial = Array.isArray(props.entries) && props.entries.some(entry => entry.id === OFFICIAL_PANEL_ID)
+      if (!hasOfficial || typeof props.onOpen !== 'function') return null
+      return <MenuItemButton
+        icon={<ClockIcon width={16} height={16} />}
+        onSelect={() => {
+          props.onDismiss?.()
+          props.onOpen?.(OFFICIAL_PANEL_ID)
+        }}
+      >{t('panel.official')}</MenuItemButton>
+    }
+    return ctx.slots.register({
+      name: 'sidebar.panellist.actions',
+      id: 'dsh-automation-official-panel',
+      order: -10,
+      locale: NS,
+    }, OfficialPanelMenuAction)
+  })
   ctx.slots.inject('sidebar.workspaces', () => {
     let wrappedEntry: MutableSlotEntry | undefined
     let originalComp: ComponentType<any> | undefined
@@ -126,21 +235,18 @@ export function apply(ctx: ClientContext): void {
         id: 'schedule',
         label: t('sidebar.tab'),
         order: 30,
-        matchSession: (sessionId) => sessionId.startsWith(AUTOMATION_SESSION_PREFIX),
+        matchSession: (sessionId) => runtime.source.getSnapshot().snapshot?.hiddenSessionIds.includes(sessionId) === true,
         render: (props) => {
           const hostOpen = typeof props.openSession === 'function'
             ? props.openSession as (id: string) => void
             : typeof props.open === 'function'
               ? props.open as (id: string) => void
               : openSession
-          const opener = createScheduledSessionOpener(ctx, runtime, hostOpen)
+          const opener = createScheduledSessionOpener(ctx, hostOpen)
           const archiveSession = resolveArchiveSession(ctx, props)
           return createElement(NativeScheduleSessionList, {
             t,
-          permissionT,
-          modelT,
-          runtime,
-          rpc: ctx.connection.rpc,
+            runtime,
             openSession: opener,
             ...(isSessionSelector(props.useSessions) ? { useSessions: props.useSessions } : {}),
             ...(isWorkspaceSelector(props.useWorkspaces) ? { useWorkspaces: props.useWorkspaces } : {}),
@@ -195,13 +301,13 @@ export function apply(ctx: ClientContext): void {
         const registry = createNativeTabRegistry(originalComp)
         attachNativeTabRegistry(occupant, registry)
         function AutomationNativeWorkspaceShell(innerProps: NativeSwitcherProps): JSX.Element | null {
-          const openSession = createScheduledSessionOpener(ctx, runtime, innerProps.openSession ?? innerProps.open)
+          const opener = createScheduledSessionOpener(ctx, innerProps.openSession ?? innerProps.open)
           const archiveSession = resolveArchiveSession(ctx, innerProps)
           return createElement(NativeScheduleShell, {
             t,
             runtime,
             hostProps: innerProps as Record<string, unknown>,
-            openSession,
+            openSession: opener,
             ...(archiveSession === undefined ? {} : { archiveSession }),
             tabRegistry: registry,
             ...(innerProps.wide === undefined ? {} : { wide: innerProps.wide }),
@@ -244,7 +350,6 @@ export function apply(ctx: ClientContext): void {
 
 function createScheduledSessionOpener(
   ctx: ClientContext,
-  runtime: ReturnType<typeof createAutomationRuntime>,
   hostOpen?: (sessionId: string) => void,
 ): (sessionId: string) => void {
   const openRuntime = typeof ctx.uiWorkspace?.openSession === 'function'
@@ -255,15 +360,15 @@ function createScheduledSessionOpener(
   return (sessionId) => {
     void ensureOpenScheduledSession({
       id: sessionId,
-      adopt: (id) => runtime.adoptSession(id),
-      resume: (id) => runtime.resumeSession(id),
       listed: (id) => {
         const snap = ctx.sessions?.list?.getSnapshot()
         return snap?.byId?.[id] !== undefined || (snap?.ids ?? []).some(item => item === id)
       },
       ...(ctx.sessions?.refresh === undefined ? {} : { refresh: () => ctx.sessions!.refresh!() }),
-      ...(openRuntime === undefined ? {} : { openRuntime }),
-      ...(hostOpen === undefined ? {} : { openHost: hostOpen }),
+      open: (id) => {
+        if (openRuntime !== undefined) openRuntime(id)
+        else hostOpen?.(id)
+      },
     })
   }
 }
@@ -284,6 +389,7 @@ function PrefillBridge(props: { inputActions?: { setDraft(text: string): void } 
   return null
 }
 
+/** 遮蔽后每格胜出的条目；用于决定要包裹哪个 `sidebar.workspaces` 占位者。 */
 function readSlotEntries(ctx: ClientContext, name: string): readonly unknown[] {
   try {
     const read = ctx.slots.entriesOfSlot ?? ctx.slots.entries
@@ -293,6 +399,22 @@ function readSlotEntries(ctx: ClientContext, name: string): readonly unknown[] {
   }
 }
 
+/** 原始注册账本，包含被更低优先级遮蔽的条目；用于探测官方入口是否仍然存在。 */
+function readRawSlotEntries(ctx: ClientContext, name: string): readonly unknown[] {
+  try {
+    const read = ctx.slots.entries ?? ctx.slots.entriesOfSlot
+    return read?.call(ctx.slots, name) ?? []
+  } catch {
+    return []
+  }
+}
+
 function slotHasEntries(ctx: ClientContext, name: string): boolean {
-  return readSlotEntries(ctx, name).length > 0
+  return readRawSlotEntries(ctx, name).length > 0
+}
+
+/** 官方注册的那一格（优先级 0）；本插件自己的遮蔽项优先级为 -1，不算数。 */
+function isOfficialPanelEntry(entry: unknown): boolean {
+  const record = entry as { options?: { id?: unknown; priority?: unknown } } | undefined
+  return record?.options?.id === OFFICIAL_PANEL_ID && (record.options.priority ?? 0) === 0
 }

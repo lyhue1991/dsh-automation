@@ -2,11 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { resolveArchiveSession } from '../src/client/schedule-rail-model.ts'
 import {
-  AUTOMATION_SESSION_PREFIX,
   COLLAPSED_SCHEDULED_SESSION_LIMIT,
-  collectScheduledSessionIds,
   deriveTaskOverviewRows,
-  isAutomationSidebarSession,
+  isHiddenSidebarSessionId,
   formatRunStamp,
   groupNativeTaskSessions,
   groupScheduledSessions,
@@ -15,7 +13,6 @@ import {
   scheduledSessionTitle,
   sessionUpdatedAtIso,
   ensureOpenScheduledSession,
-  openScheduledSession,
   isNativeTaskSession,
   readNativeSidebarTab,
   filterTaskSessionState,
@@ -86,22 +83,52 @@ test('schedule rail groups runs by task name', () => {
       { id: 'a2', name: 'empty' },
     ],
     [
-      { automationId: 'a1', sessionId: AUTOMATION_SESSION_PREFIX + '1', status: 'running', startedAt: '2026-08-16T02:30:00.000Z', scheduledFor: '2026-08-16T02:30:00.000Z' },
-      { automationId: 'a1', sessionId: AUTOMATION_SESSION_PREFIX + '2', status: 'succeeded', startedAt: '2026-08-15T02:30:00.000Z', scheduledFor: '2026-08-15T02:30:00.000Z' },
-      { automationId: 'a1', status: 'failed', scheduledFor: '2026-08-14T02:30:00.000Z' },
-      { automationId: 'a2', status: 'queued', scheduledFor: '2026-08-16T03:00:00.000Z' },
+      { automationId: 'a1', sessionId: 'run-1', status: 'running', deliveredAt: '2026-08-16T02:30:00.000Z', scheduledFor: '2026-08-16T02:30:00.000Z' },
+      { automationId: 'a1', sessionId: 'run-2', status: 'delivered', deliveredAt: '2026-08-15T02:30:00.000Z', scheduledFor: '2026-08-15T02:30:00.000Z' },
+      { automationId: 'a1', status: 'delivered', scheduledFor: '2026-08-14T02:30:00.000Z' },
+      { automationId: 'a2', status: 'delivered', scheduledFor: '2026-08-16T03:00:00.000Z' },
     ],
   )
   assert.equal(groups.length, 2)
   assert.equal(groups[0]?.name, 'auto-report')
   assert.equal(groups[0]?.sessions.length, 2)
+  assert.equal(groups[0]?.sessions[0]?.id, 'run-1')
   assert.equal(groups[0]?.sessions[0]?.running, true)
+  assert.equal(groups[0]?.sessions[1]?.running, false)
   assert.ok((groups[0]?.sessions[0]?.label ?? '').includes('auto-report'))
   assert.equal(groups[1]?.name, 'empty')
   assert.equal(groups[1]?.sessions.length, 0)
   assert.ok(formatRunStamp('2026-08-16T02:30:00.000Z').includes('2026-08-16'))
 })
-
+test('同一会话多次投递折叠为一行，保留最近投递时间与运行态', () => {
+  const groups = groupScheduledSessions(
+    [{ id: 'a1', name: 'moneycurve看板更新' }],
+    [
+      { automationId: 'a1', sessionId: 'shared', status: 'delivered', deliveredAt: '2026-12-19T14:52:46.836Z', scheduledFor: '2026-12-19T14:52:46.818Z' },
+      { automationId: 'a1', sessionId: 'shared', status: 'running', deliveredAt: '2026-12-20T01:55:03.420Z', scheduledFor: '2026-12-20T01:55:03.403Z' },
+      { automationId: 'a1', sessionId: 'shared', status: 'delivered', deliveredAt: '2026-12-20T01:37:03.554Z', scheduledFor: '2026-12-20T01:37:03.540Z' },
+      { automationId: 'a1', sessionId: 'other', status: 'delivered', deliveredAt: '2026-12-20T01:53:09.047Z', scheduledFor: '2026-12-20T01:53:09.026Z' },
+    ],
+  )
+  const sessions = groups[0]?.sessions ?? []
+  assert.deepEqual(sessions.map(item => item.id), ['shared', 'other'])
+  assert.equal(sessions[0]?.running, true)
+  assert.equal(sessions[0]?.latestAt, '2026-12-20T01:55:03.420Z')
+  assert.ok(sessions[0]?.label.includes('2026-12-20 09:55'))
+  assert.equal(sessions[1]?.running, false)
+  assert.equal(sessions[1]?.latestAt, '2026-12-20T01:53:09.047Z')
+  // 旧记录即使标记为 running，也不能盖掉更新投递的时间戳。
+  const reversed = groupScheduledSessions(
+    [{ id: 'a1', name: 'x' }],
+    [
+      { automationId: 'a1', sessionId: 'shared', status: 'delivered', deliveredAt: '2026-12-20T01:55:03.420Z', scheduledFor: '2026-12-20T01:55:03.403Z' },
+      { automationId: 'a1', sessionId: 'shared', status: 'running', deliveredAt: '2026-12-19T14:52:46.836Z', scheduledFor: '2026-12-19T14:52:46.818Z' },
+    ],
+  )
+  assert.equal(reversed[0]?.sessions.length, 1)
+  assert.equal(reversed[0]?.sessions[0]?.latestAt, '2026-12-20T01:55:03.420Z')
+  assert.equal(reversed[0]?.sessions[0]?.running, true)
+})
 test('任务总览包含从未运行的任务，并用最近会话作为可点开入口', () => {
   const rows = deriveTaskOverviewRows(
     [
@@ -109,31 +136,35 @@ test('任务总览包含从未运行的任务，并用最近会话作为可点�
       { id: 'a2', name: 'never', status: 'paused' },
     ],
     [
-      { automationId: 'a1', sessionId: AUTOMATION_SESSION_PREFIX + 'old', status: 'succeeded', startedAt: '2026-08-15T01:00:00.000Z', scheduledFor: '2026-08-15T01:00:00.000Z' },
-      { automationId: 'a1', sessionId: AUTOMATION_SESSION_PREFIX + 'new', status: 'succeeded', startedAt: '2026-08-16T01:00:00.000Z', scheduledFor: '2026-08-16T01:00:00.000Z' },
-      { automationId: 'a2', status: 'queued', scheduledFor: '2026-08-16T03:00:00.000Z' },
+      { automationId: 'a1', sessionId: 'run-old', status: 'succeeded', deliveredAt: '2026-08-15T01:00:00.000Z', scheduledFor: '2026-08-15T01:00:00.000Z' },
+      { automationId: 'a1', sessionId: 'run-new', status: 'succeeded', deliveredAt: '2026-08-16T01:00:00.000Z', scheduledFor: '2026-08-16T01:00:00.000Z' },
+      { automationId: 'a2', status: 'delivered', scheduledFor: '2026-08-16T03:00:00.000Z' },
     ],
   )
   assert.equal(rows.length, 2)
-  assert.equal(rows[0]?.lastSessionId, AUTOMATION_SESSION_PREFIX + 'new')
+  assert.equal(rows[0]?.lastSessionId, 'run-new')
   assert.equal(rows[0]?.nextRunAt, '2026-08-20T09:00:00+08:00')
   assert.equal(rows[1]?.lastSessionId, undefined)
   assert.equal(rows[1]?.nextRunAt, undefined)
 })
 
-test('任务树按前缀和定时标题隐藏自动化会话', () => {
-  assert.equal(isAutomationSidebarSession('dsh-automation-session-abc'), true)
-  assert.equal(isAutomationSidebarSession('chat-1', { id: 'chat-1', displayTitle: '2026-08-18 09:40 - 给我报表信息' }), true)
-  assert.equal(isAutomationSidebarSession('chat-1', { id: 'chat-1', title: '审查本项目代码' }), false)
+test('任务树只隐藏由定时任务创建的会话和频道会话，不靠标题猜测', () => {
+  const hidden = new Set(['run-1'])
+  assert.equal(isHiddenSidebarSessionId('run-1', hidden), true)
+  assert.equal(isHiddenSidebarSessionId('im:wecom:1', hidden), true)
+  // 投递到用户自己会话的任务：标题像运行时间也不能把它藏起来。
+  assert.equal(isHiddenSidebarSessionId('chat-1', hidden), false)
+  assert.equal(isHiddenSidebarSessionId('run-1'), false)
 })
 test('native task list filters im, subagent and automation sessions', () => {
   assert.equal(isNativeTaskSession({ id: 'chat-1', title: 'normal' }), true)
-  const listedId = AUTOMATION_SESSION_PREFIX + 'x'
+  const listedId = 'run-x'
   assert.equal(isNativeTaskSession({ id: listedId, title: 'scheduled' }, new Set([listedId])), false)
-  assert.equal(isNativeTaskSession({ id: listedId, title: 'forgotten' }, new Set()), false)
+  // 隐藏集合完全来自官方目录；任务删除后它的会话回到项目会话里。
+  assert.equal(isNativeTaskSession({ id: listedId, title: 'forgotten' }, new Set()), true)
   assert.equal(isNativeTaskSession({ id: 'im:wecom:1', origin: 'im' }), false)
   assert.equal(isNativeTaskSession({ id: 'sub-1', origin: 'subagent' }), false)
-  const autoId = AUTOMATION_SESSION_PREFIX + '1'
+  const autoId = 'run-1'
   const groups = groupNativeTaskSessions({
     ids: ['ws-session', autoId, 'im:1', 'loose'],
     byId: {
@@ -155,18 +186,21 @@ test('native task list filters im, subagent and automation sessions', () => {
 test('native tabs follow session prefixes', () => {
   assert.equal(readNativeSidebarTab('schedule'), 'schedule')
   assert.equal(readNativeSidebarTab('nope'), 'tasks')
-  assert.equal(tabForSessionId(AUTOMATION_SESSION_PREFIX + 'abc'), 'schedule')
+  assert.equal(tabForSessionId('run-abc', new Set(['run-abc'])), 'schedule')
   assert.equal(tabForSessionId('im:wecom:1'), 'channels')
   assert.equal(tabForSessionId('chat-1'), undefined)
 })
 
 test('过滤结果必须保持同一引用，避免任务页卡死', () => {
-  const state = { ids: ['chat-1', 'dsh-automation-session-1'], byId: { 'chat-1': { id: 'chat-1' }, 'dsh-automation-session-1': { id: 'dsh-automation-session-1' } }, current: 'chat-1' }
-  const first = filterTaskSessionState(state)
-  const second = filterTaskSessionState(state)
+  const state = { ids: ['chat-1', 'run-1'], byId: { 'chat-1': { id: 'chat-1' }, 'run-1': { id: 'run-1' } }, current: 'chat-1' }
+  const hidden = new Set(['run-1'])
+  const first = filterTaskSessionState(state, hidden)
+  const second = filterTaskSessionState(state, hidden)
   assert.equal(first, second)
   const clean = { ids: ['chat-1'], byId: { 'chat-1': { id: 'chat-1' } }, current: 'chat-1' }
-  assert.equal(filterTaskSessionState(clean), clean)
+  assert.equal(filterTaskSessionState(clean, hidden), clean)
+  // 隐藏集合回到空集时同样命中缓存，不会沿用上一次的过滤结果。
+  assert.equal(filterTaskSessionState(state), state)
 })
 
 test('工作区列表过滤必须保持引用稳定，避免任务树重绘卡死', () => {
@@ -180,34 +214,19 @@ test('工作区列表过滤必须保持引用稳定，避免任务树重绘卡�
 
 test('official task tree hides automation and im sessions', () => {
   const filtered = filterTaskSessionState({
-    ids: ['chat-1', AUTOMATION_SESSION_PREFIX + '1', 'im:wecom:1'],
+    ids: ['chat-1', 'run-1', 'im:wecom:1'],
     byId: {
       'chat-1': { id: 'chat-1' },
-      [AUTOMATION_SESSION_PREFIX + '1']: { id: AUTOMATION_SESSION_PREFIX + '1' },
+      ['run-1']: { id: 'run-1' },
       'im:wecom:1': { id: 'im:wecom:1' },
     },
     current: 'chat-1',
-  }, new Set([AUTOMATION_SESSION_PREFIX + '1']))
+  }, new Set(['run-1']))
   if (filtered.ids === undefined) throw new Error('missing ids')
   if (filtered.ids.length !== 1 || filtered.ids[0] !== 'chat-1') throw new Error('filter failed')
 })
 
 
-test('从定时页移除后，任务树仍不展示自动化会话', () => {
-  const autoId = AUTOMATION_SESSION_PREFIX + 'kept'
-  assert.deepEqual([...collectScheduledSessionIds([{ sessionId: autoId }, { sessionId: null }])], [autoId])
-  const filtered = filterTaskSessionState({
-    ids: ['chat-1', autoId],
-    byId: {
-      'chat-1': { id: 'chat-1' },
-      [autoId]: { id: autoId, title: 'forgotten-run' },
-    },
-    current: autoId,
-  }, new Set())
-  if (filtered.ids === undefined || filtered.ids.includes(autoId)) throw new Error('automation session must stay off the task tree')
-  assert.equal(tabForSessionId(autoId, new Set()), undefined)
-  assert.equal(tabForSessionId(autoId, new Set([autoId])), 'schedule')
-})
 test('workspace wrap skips this plugin shell and keeps official occupant', () => {
   const official = { options: { id: 'workspace-browser' }, component: function WorkspaceBrowser() { return null } }
   const wrapped = { options: { id: 'dsh-automation-wrap-bump' }, component: function AutomationWrapBump() { return null } }
@@ -253,62 +272,39 @@ test('native session relative time matches official labels', () => {
   assert.equal(relativeTime('2026-08-26T11:55:00.000Z', translate(en) as never, now), '5m ago')
 })
 
-test('scheduled sessions open through the runtime, not the filtered host tree', () => {
-  const opened: string[] = []
-  const host: string[] = []
-  openScheduledSession('dsh-automation-session-abc', (id) => { opened.push(id) }, (id) => { host.push(id) })
-  openScheduledSession('im:wecom:1', (id) => { opened.push(id) }, (id) => { host.push(id) })
-  openScheduledSession('normal-session', (id) => { opened.push(id) }, (id) => { host.push(id) })
-  assert.deepEqual(opened, ['dsh-automation-session-abc', 'im:wecom:1'])
-  assert.deepEqual(host, ['normal-session'])
-})
-test('scheduled session open falls back to host when runtime select rejects', () => {
-  const host: string[] = []
-  openScheduledSession('dsh-automation-session-abc', () => { throw new Error('sessions.select: unknown session') }, (id) => { host.push(id) })
-  assert.deepEqual(host, ['dsh-automation-session-abc'])
-})
-
-
-test('打开定时会话前先挂载并刷新，未入簿时不会空点', async () => {
+test('打开定时会话前先刷新会话簿，未入簿时不会空点', async () => {
   const steps: string[] = []
   let listed = false
-  await ensureOpenScheduledSession({
-    id: 'dsh-automation-session-abc',
-    adopt: async (id) => { steps.push('adopt:' + id) },
-    resume: async (id) => { steps.push('resume:' + id); return true },
+  const opened = await ensureOpenScheduledSession({
+    id: ' session-run-1 ',
     listed: () => listed,
     refresh: async () => { steps.push('refresh'); listed = true },
-    openRuntime: (id) => {
-      if (!listed) throw new Error('sessions.select: unknown session ' + id)
+    open: (id) => {
+      if (!listed) throw new Error('unknown session ' + id)
       steps.push('open:' + id)
     },
   })
-  assert.deepEqual(steps, ['adopt:dsh-automation-session-abc', 'resume:dsh-automation-session-abc', 'refresh', 'open:dsh-automation-session-abc'])
+  assert.equal(opened, true)
+  assert.deepEqual(steps, ['refresh', 'open:session-run-1'])
 })
 
-test('恢复失败时仍打开宿主历史页，由宿主稳定显示只读状态', async () => {
+test('会话已在簿时直接打开，不额外刷新', async () => {
   const steps: string[] = []
-  await ensureOpenScheduledSession({
-    id: 'dsh-automation-session-readonly',
-    resume: async () => { steps.push('resume'); throw new Error('session persistence unavailable') },
-    listed: () => true,
-    openRuntime: () => { steps.push('runtime'); throw new Error('unknown session') },
-    openHost: (id) => { steps.push('host:' + id) },
-  })
-  assert.deepEqual(steps, ['resume', 'host:dsh-automation-session-readonly'])
+  await ensureOpenScheduledSession({ id: 'session-run-1', listed: () => true, refresh: async () => { steps.push('refresh') }, open: () => { steps.push('open') } })
+  assert.deepEqual(steps, ['open'])
 })
 
-test('刷新后仍未入簿则回退到宿主打开', async () => {
+test('刷新后宿主仍拒绝打开时返回 false，由调用方决定如何提示', async () => {
   const steps: string[] = []
-  await ensureOpenScheduledSession({
-    id: 'dsh-automation-session-abc',
-    adopt: async () => { steps.push('adopt') },
+  const opened = await ensureOpenScheduledSession({
+    id: 'session-gone',
     listed: () => false,
     refresh: async () => { steps.push('refresh') },
-    openRuntime: () => { throw new Error('sessions.select: unknown session') },
-    openHost: (id) => { steps.push('host:' + id) },
+    open: () => { throw new Error('unknown session') },
   })
-  assert.deepEqual(steps, ['adopt', 'refresh', 'host:dsh-automation-session-abc'])
+  assert.equal(opened, false)
+  assert.deepEqual(steps, ['refresh'])
+  assert.equal(await ensureOpenScheduledSession({ id: '  ', open: () => { throw new Error('must not open') } }), false)
 })
 test('定时会话标题优先用真实 Session 名，和任务树一致', () => {
   assert.equal(scheduledSessionTitle('集成本地Agents到dsh评估', '2026-08-17 01:37 - 哈哈哈'), '集成本地Agents到dsh评估')
@@ -316,38 +312,6 @@ test('定时会话标题优先用真实 Session 名，和任务树一致', () =>
   assert.equal(sessionUpdatedAtIso('2026-08-17T01:37:00.000Z', 'fallback'), '2026-08-17T01:37:00.000Z')
   assert.equal(sessionUpdatedAtIso(undefined, 'fallback'), 'fallback')
 })
-
-test('删除任务后仍保留会话文件夹', () => {
-  const groups = groupScheduledSessions([], [
-    {
-      automationId: 'gone',
-      automationName: '哈哈哈',
-      sessionId: AUTOMATION_SESSION_PREFIX + 'keep',
-      status: 'succeeded',
-      startedAt: '2026-08-17T01:37:00.000Z',
-      scheduledFor: '2026-08-17T01:37:00.000Z',
-    },
-  ])
-  assert.equal(groups.length, 1)
-  assert.equal(groups[0]?.id, 'gone')
-  assert.equal(groups[0]?.name, '哈哈哈')
-  assert.equal(groups[0]?.sessions.length, 1)
-})
-
-test('侧栏不展示已删除任务留下的历史会话文件夹', () => {
-  const groups = groupScheduledSessions([], [
-    {
-      automationId: 'gone',
-      automationName: '哈哈哈',
-      sessionId: AUTOMATION_SESSION_PREFIX + 'keep',
-      status: 'succeeded',
-      startedAt: '2026-08-17T01:37:00.000Z',
-      scheduledFor: '2026-08-17T01:37:00.000Z',
-    },
-  ], false)
-  assert.deepEqual(groups, [])
-})
-
 
 test('同一时间只允许一条定时会话菜单打开', () => {
   assert.equal(nextOpenSessionMenuId(null, 'sess-a'), 'sess-a')
@@ -410,11 +374,6 @@ test('整组归档串行执行，避免工作区状态写入互相覆盖', async
   })
   assert.deepEqual(archived, ['start:session-a', 'end:session-a', 'start:session-b', 'end:session-b'])
 })
-
-
-
-
-
 
 
 test('会话悬停预览卡贴在行右侧，避免挡住列表', () => {

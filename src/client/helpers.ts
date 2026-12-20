@@ -1,15 +1,17 @@
 import type { Translate } from './contracts.js'
+import { browserTimeZone, isValidTimeZone, scheduleZone } from './schedule-mapping.js'
 import type {
-  AutomationSchedule,
   AutomationRunStatus,
+  AutomationSchedule,
   AutomationSnapshot,
   AutomationViewModel,
   CreateAutomationInput,
-  ModelOption,
+  DeliveryTargetKind,
   WorkspaceOption,
 } from './protocol.js'
 
-export type ScheduleKind = 'once' | 'interval' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'custom'
+/** `raw` 保留无法用结构化控件表达的 Cron / RRULE 原文。 */
+export type ScheduleKind = 'once' | 'interval' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'custom' | 'raw'
 
 export interface AutomationFormState {
   readonly name: string
@@ -17,28 +19,30 @@ export interface AutomationFormState {
   readonly scheduleKind: ScheduleKind
   readonly onceAt: string
   readonly everyMinutes: string
-  readonly intervalAnchor: string
   readonly time: string
   readonly weekdays: readonly number[]
   readonly hourlyMinute: string
   readonly monthDay: string
   readonly customDays: string
+  readonly rawRule: 'cron' | 'rrule'
+  readonly rawText: string
   readonly timeZone: string
-  readonly permission: CreateAutomationInput['permission']
+  readonly targetKind: DeliveryTargetKind
+  /** 工作区 id；空串表示使用宿主默认目录。 */
   readonly workspaceId: string
-  readonly modelKey: string
-  readonly reasoningEffort: string
-  readonly skills: readonly string[]
+  /** Agent 预设 id；空串表示宿主默认预设。 */
   readonly agentPreset: string
 }
 
 export type FormErrorKey =
   | 'form.error.name'
+  | 'form.error.nameTooLong'
   | 'form.error.prompt'
   | 'form.error.once'
   | 'form.error.interval'
   | 'form.error.weekdays'
-  | 'form.error.workspace'
+  | 'form.error.rule'
+  | 'form.error.timeZone'
 
 export class AutomationFormError extends Error {
   constructor(readonly key: FormErrorKey) {
@@ -46,32 +50,12 @@ export class AutomationFormError extends Error {
   }
 }
 
-const SKILL_GESTURE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+/** 官方对任务名的上限。 */
+export const TITLE_MAX_LENGTH = 120
 
-/** Chat 点选技能后写入输入框的 `/name` 文本。优先用合法技能名，否则回退到目录 id。 */
-export function skillGestureToken(skill: { readonly id: string; readonly name: string }): string {
-  const raw = SKILL_GESTURE_NAME.test(skill.name) ? skill.name : skill.id
-  return `/${raw}`
-}
+/** 看起来像绝对路径的工作区选择值；未注册目录的任务仍能原样保留它。 */
+const looksLikePath = (value: string): boolean => value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value)
 
-/** 在光标处插入技能手势；已存在相同 token 时不重复插入。 */
-export function insertSkillGesture(
-  prompt: string,
-  token: string,
-  caret: number,
-): { readonly text: string; readonly caret: number } {
-  const normalized = token.startsWith('/') ? token : `/${token}`
-  const escaped = normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  if (new RegExp(`(^|\\s)${escaped}(?=\\s|$)`).test(prompt)) {
-    return { text: prompt, caret: Math.min(Math.max(caret, 0), prompt.length) }
-  }
-  const at = Math.min(Math.max(caret, 0), prompt.length)
-  const prefix = prompt.slice(0, at)
-  const suffix = prompt.slice(at)
-  const lead = prefix.length > 0 && !/\s$/.test(prefix) ? ' ' : ''
-  const inserted = `${lead}${normalized} `
-  return { text: prefix + inserted + suffix, caret: prefix.length + inserted.length }
-}
 export function localDateTimeValue(date = new Date()): string {
   const future = new Date(date.getTime() + 60 * 60 * 1000)
   future.setMinutes(0, 0, 0)
@@ -82,9 +66,6 @@ export function localDateTimeValue(date = new Date()): string {
 export function defaultFormState(
   now = new Date(),
   workspaces: readonly WorkspaceOption[] = [],
-  defaultModel?: ModelOption | null,
-  defaultPermission = '',
-  defaultPreset = 'standard',
 ): AutomationFormState {
   return {
     name: '',
@@ -92,109 +73,108 @@ export function defaultFormState(
     scheduleKind: 'daily',
     onceAt: localDateTimeValue(now),
     everyMinutes: '60',
-    intervalAnchor: '',
     time: '09:00',
     weekdays: [1, 2, 3, 4, 5],
     hourlyMinute: '00',
     monthDay: '1',
     customDays: '2',
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai',
-    permission: defaultPermission,
+    rawRule: 'rrule',
+    rawText: '',
+    timeZone: browserTimeZone(),
+    targetKind: 'new',
     workspaceId: workspaces[0]?.id ?? '',
-    modelKey: defaultModel === undefined || defaultModel === null
-      ? 'default'
-      : `${defaultModel.provider}::${defaultModel.model}`,
-    reasoningEffort: defaultModel?.reasoning?.defaultEffort ?? 'none',
-    skills: [],
-    agentPreset: defaultPreset,
+    agentPreset: '',
+  }
+}
+
+function formTimeZone(form: Pick<AutomationFormState, 'timeZone'>): string {
+  const zone = form.timeZone.trim() || browserTimeZone()
+  if (!isValidTimeZone(zone)) throw new AutomationFormError('form.error.timeZone')
+  return zone
+}
+
+/** 表单里结构化控件的取值 → 视图模型的时间规则。 */
+export function scheduleFromForm(form: AutomationFormState): AutomationSchedule {
+  const timeZone = formTimeZone(form)
+  switch (form.scheduleKind) {
+    case 'once': {
+      const at = new Date(form.onceAt)
+      if (!Number.isFinite(at.getTime())) throw new AutomationFormError('form.error.once')
+      return { kind: 'once', at: at.toISOString() }
+    }
+    case 'interval': {
+      const everyMinutes = Number(form.everyMinutes)
+      if (!Number.isInteger(everyMinutes) || everyMinutes < 1 || everyMinutes > 43_200) {
+        throw new AutomationFormError('form.error.interval')
+      }
+      return { kind: 'interval', everyMinutes, everySeconds: everyMinutes * 60 }
+    }
+    case 'daily':
+      return { kind: 'daily', time: form.time, timeZone }
+    case 'weekly': {
+      if (form.weekdays.length === 0) throw new AutomationFormError('form.error.weekdays')
+      return { kind: 'weekly', time: form.time, weekdays: [...form.weekdays].sort((left, right) => left - right), timeZone }
+    }
+    case 'hourly': {
+      const minute = Number(form.hourlyMinute)
+      if (!Number.isInteger(minute) || minute < 0 || minute > 59) throw new AutomationFormError('form.error.interval')
+      return { kind: 'hourly', minute, timeZone }
+    }
+    case 'monthly': {
+      const day = Number(form.monthDay)
+      if (!Number.isInteger(day) || day < 1 || day > 31) throw new AutomationFormError('form.error.interval')
+      return { kind: 'monthly', day, time: form.time, timeZone }
+    }
+    case 'custom': {
+      const everyDays = Number(form.customDays)
+      if (!Number.isInteger(everyDays) || everyDays < 1 || everyDays > 3_650) throw new AutomationFormError('form.error.interval')
+      return { kind: 'custom', everyDays, time: form.time, timeZone }
+    }
+    case 'raw': {
+      const text = form.rawText.trim()
+      // 宿主做最终校验；这里只挡住明显没填完的输入。
+      if (text === '' || (form.rawRule === 'cron' && text.split(/\s+/).length !== 5)) {
+        throw new AutomationFormError('form.error.rule')
+      }
+      return { kind: 'raw', rule: form.rawRule, text, timeZone }
+    }
   }
 }
 
 export function buildCreateInput(
   form: AutomationFormState,
   workspaces: readonly WorkspaceOption[],
-  models: readonly ModelOption[],
   now = new Date(),
   options: { readonly allowPastOnce?: boolean } = {},
 ): CreateAutomationInput {
   const name = form.name.trim()
   const prompt = form.prompt.trim()
   if (name === '') throw new AutomationFormError('form.error.name')
+  if (name.length > TITLE_MAX_LENGTH) throw new AutomationFormError('form.error.nameTooLong')
   if (prompt === '') throw new AutomationFormError('form.error.prompt')
-  const workspace = workspaces.find(item => item.id === form.workspaceId)
-  if (workspace === undefined) throw new AutomationFormError('form.error.workspace')
-
-  let schedule: CreateAutomationInput['schedule']
-  switch (form.scheduleKind) {
-    case 'once': {
-      const at = new Date(form.onceAt)
-      if (!Number.isFinite(at.getTime()) || (options.allowPastOnce !== true && at.getTime() <= now.getTime())) {
-        throw new AutomationFormError('form.error.once')
-      }
-      schedule = { kind: 'once', at: at.toISOString(), timeZone: form.timeZone }
-      break
-    }
-    case 'interval': {
-      const everyMinutes = Number(form.everyMinutes)
-      if (!Number.isInteger(everyMinutes) || everyMinutes < 5 || everyMinutes > 43_200) {
-        throw new AutomationFormError('form.error.interval')
-      }
-      schedule = {
-        kind: 'interval',
-        everyMinutes,
-        anchor: form.intervalAnchor.trim() || now.toISOString(),
-        timeZone: form.timeZone,
-      }
-      break
-    }
-    case 'daily':
-      schedule = { kind: 'daily', time: form.time, timeZone: form.timeZone }
-      break
-    case 'weekly':
-      if (form.weekdays.length === 0) throw new AutomationFormError('form.error.weekdays')
-      schedule = { kind: 'weekly', time: form.time, weekdays: [...form.weekdays].sort((a, b) => a - b), timeZone: form.timeZone }
-      break
-    case 'hourly': {
-      const minute = Number(form.hourlyMinute)
-      if (!Number.isInteger(minute) || minute < 0 || minute > 59) throw new AutomationFormError('form.error.interval')
-      schedule = { kind: 'hourly', minute, timeZone: form.timeZone }
-      break
-    }
-    case 'monthly': {
-      const day = Number(form.monthDay)
-      if (!Number.isInteger(day) || day < 1 || day > 31) throw new AutomationFormError('form.error.interval')
-      schedule = { kind: 'monthly', day, time: form.time, timeZone: form.timeZone }
-      break
-    }
-    case 'custom': {
-      const everyDays = Number(form.customDays)
-      if (!Number.isInteger(everyDays) || everyDays < 1) throw new AutomationFormError('form.error.interval')
-      schedule = { kind: 'custom', everyDays, time: form.time, timeZone: form.timeZone }
-      break
-    }
+  const schedule = scheduleFromForm(form)
+  if (schedule.kind === 'once' && options.allowPastOnce !== true && Date.parse(schedule.at) <= now.getTime()) {
+    throw new AutomationFormError('form.error.once')
   }
-
-  const selected = models.find(item => `${item.provider}::${item.model}` === form.modelKey)
+  const selected = workspaces.find(item => item.id === form.workspaceId)
+  const cwd = selected?.path ?? (looksLikePath(form.workspaceId) ? form.workspaceId : '')
+  const agentPreset = form.agentPreset.trim()
   return {
     name,
     prompt,
     schedule,
-    timeZone: form.timeZone,
-    permission: form.permission,
-    workspaceId: workspace.id,
-    cwd: workspace.path,
-    ...(selected === undefined ? { provider: null, model: null } : { provider: selected.provider, model: selected.model }),
-    reasoningEffort: form.reasoningEffort === 'none' ? null : form.reasoningEffort,
-    agentPreset: form.agentPreset,
+    timeZone: scheduleZone(schedule),
+    targetKind: form.targetKind,
+    ...(cwd === '' ? {} : { cwd }),
+    ...(agentPreset === '' ? {} : { agentPreset }),
   }
 }
-
-const ATTENTION_STATUSES = new Set<AutomationRunStatus>(['failed', 'interrupted'])
 
 export interface OverviewStats {
   readonly total: number
   readonly active: number
-  readonly attention: number
+  /** 最近一次投递仍在执行中的任务数。 */
+  readonly running: number
   readonly nextRunAt?: string
 }
 
@@ -202,11 +182,11 @@ export function deriveOverview(snapshot: AutomationSnapshot): OverviewStats {
   const next = snapshot.automations
     .filter(item => item.status === 'active' && item.nextRunAt !== undefined)
     .map(item => item.nextRunAt as string)
-    .sort((a, b) => Date.parse(a) - Date.parse(b))[0]
+    .sort((left, right) => Date.parse(left) - Date.parse(right))[0]
   return {
     total: snapshot.automations.length,
     active: snapshot.automations.filter(item => item.status === 'active').length,
-    attention: snapshot.runs.filter(run => ATTENTION_STATUSES.has(run.status) && run.unread !== false).length,
+    running: snapshot.automations.filter(item => item.executionActive).length,
     ...(next === undefined ? {} : { nextRunAt: next }),
   }
 }
@@ -234,7 +214,9 @@ export function formatSchedule(schedule: AutomationSchedule, t: Translate): stri
     case 'once':
       return t('schedule.onceAt', { time: new Date(schedule.at).toLocaleString() })
     case 'interval':
-      return t('schedule.everyMinutes', { count: schedule.everyMinutes })
+      return schedule.everySeconds % 60 === 0
+        ? t('schedule.everyMinutes', { count: schedule.everySeconds / 60 })
+        : t('schedule.everySeconds', { count: schedule.everySeconds })
     case 'daily':
       return t('schedule.dailyAt', { time: schedule.time })
     case 'weekly': {
@@ -247,6 +229,8 @@ export function formatSchedule(schedule: AutomationSchedule, t: Translate): stri
       return t('schedule.monthlyAt', { day: schedule.day, time: schedule.time })
     case 'custom':
       return t('schedule.customAt', { count: schedule.everyDays, time: schedule.time })
+    case 'raw':
+      return schedule.text.replace(/\s*\n\s*/g, ' ⏎ ')
   }
 }
 
@@ -268,13 +252,6 @@ export function formatWithin(iso: string, now: Date, t: Translate): string {
   return t('time.withinDay', { count: Math.ceil(hours / 24) })
 }
 
-export function formatDuration(startedAt?: string, finishedAt?: string): string | undefined {
-  if (startedAt === undefined || finishedAt === undefined) return undefined
-  const seconds = (Date.parse(finishedAt) - Date.parse(startedAt)) / 1000
-  if (!Number.isFinite(seconds) || seconds < 0) return undefined
-  return `${seconds.toFixed(1)}s`
-}
-
 export function clockTime(iso: string): string {
   const value = new Date(iso)
   if (Number.isNaN(value.getTime())) return iso
@@ -283,9 +260,7 @@ export function clockTime(iso: string): string {
 
 export type HistoryRange = 'day' | 'week' | 'month'
 
-export const HISTORY_STATUS_OPTIONS = [
-  'succeeded', 'failed', 'interrupted', 'running', 'queued', 'skipped', 'cancelled',
-] as const satisfies readonly AutomationRunStatus[]
+export const HISTORY_STATUS_OPTIONS = ['delivered', 'running'] as const satisfies readonly AutomationRunStatus[]
 
 export type AutomationSortKey = 'created' | 'planned'
 export type AutomationSortDirection = 'asc' | 'desc'
@@ -310,8 +285,8 @@ export function sortAutomations(
   const factor = direction === 'asc' ? 1 : -1
   return items.slice().sort((left, right) => {
     if (key === 'planned') {
-      const leftNext = left.nextRunAt
-      const rightNext = right.nextRunAt
+      const leftNext = leftNextOf(left)
+      const rightNext = leftNextOf(right)
       if (leftNext === undefined || rightNext === undefined) {
         if (leftNext === undefined && rightNext === undefined) {
           return left.name.localeCompare(right.name) || left.id.localeCompare(right.id)
@@ -322,10 +297,22 @@ export function sortAutomations(
       if (primary !== 0) return primary * factor
       return left.name.localeCompare(right.name) || left.id.localeCompare(right.id)
     }
-    const primary = sortStamp(left.createdAt) - sortStamp(right.createdAt)
+    const leftCreated = left.createdAt
+    const rightCreated = right.createdAt
+    if (leftCreated === undefined || rightCreated === undefined) {
+      if (leftCreated === undefined && rightCreated === undefined) {
+        return left.name.localeCompare(right.name) || left.id.localeCompare(right.id)
+      }
+      return leftCreated === undefined ? 1 : -1
+    }
+    const primary = sortStamp(leftCreated) - sortStamp(rightCreated)
     if (primary !== 0) return primary * factor
     return left.id.localeCompare(right.id)
   })
+}
+
+function leftNextOf(item: AutomationViewModel): string | undefined {
+  return item.status === 'active' ? item.nextRunAt : undefined
 }
 
 export interface SortPreferenceStorage {
@@ -371,7 +358,7 @@ export function groupHistory(
 ): HistoryGroup[] {
   const buckets = new Map<string, import('./protocol.js').AutomationRunViewModel[]>()
   for (const run of runs) {
-    const at = new Date(run.finishedAt ?? run.startedAt ?? run.scheduledFor)
+    const at = new Date(run.deliveredAt ?? run.scheduledFor)
     if (Number.isNaN(at.getTime())) continue
     let key: string
     if (range === 'month') {
@@ -416,36 +403,35 @@ function startOfWeek(value: Date): Date {
   return next
 }
 
+function toLocalInput(iso: string): string {
+  const value = new Date(iso)
+  if (Number.isNaN(value.getTime())) return localDateTimeValue()
+  const offset = value.getTimezoneOffset() * 60_000
+  return new Date(value.getTime() - offset).toISOString().slice(0, 16)
+}
+
+/** 官方任务 → 编辑表单的初始取值。 */
 export function formFromAutomation(
-  item: import('./protocol.js').AutomationViewModel,
+  item: AutomationViewModel,
   workspaces: readonly WorkspaceOption[] = [],
-  defaultModel?: ModelOption | null,
-  defaultPermission = item.permission,
 ): AutomationFormState {
-  const base = defaultFormState(new Date(), workspaces, defaultModel, defaultPermission)
+  const base = defaultFormState(new Date(), workspaces)
   const schedule = item.schedule
-  const modelKey = item.provider && item.model ? `${item.provider}::${item.model}` : 'default'
+  const registered = item.workspaceId ?? (item.workspaceCwd === undefined || !looksLikePath(item.workspaceCwd) ? '' : item.workspaceCwd)
   const common = {
     ...base,
     name: item.name,
     prompt: item.prompt,
-    permission: item.permission,
-    workspaceId: item.workspaceId ?? base.workspaceId,
-    modelKey,
-    reasoningEffort: item.reasoningEffort ?? 'none',
-    timeZone: item.timeZone || schedule.timeZone || base.timeZone,
-    agentPreset: item.agentPreset ?? base.agentPreset,
+    timeZone: scheduleZone(schedule) || item.timeZone || base.timeZone,
+    targetKind: item.targetKind,
+    workspaceId: registered,
+    agentPreset: item.agentPreset ?? '',
   }
   switch (schedule.kind) {
     case 'once':
       return { ...common, scheduleKind: 'once', onceAt: toLocalInput(schedule.at) }
     case 'interval':
-      return {
-        ...common,
-        scheduleKind: 'interval',
-        everyMinutes: String(schedule.everyMinutes),
-        intervalAnchor: schedule.anchor ?? '',
-      }
+      return { ...common, scheduleKind: 'interval', everyMinutes: String(schedule.everyMinutes) }
     case 'hourly':
       return { ...common, scheduleKind: 'hourly', hourlyMinute: String(schedule.minute).padStart(2, '0') }
     case 'daily':
@@ -456,22 +442,7 @@ export function formFromAutomation(
       return { ...common, scheduleKind: 'monthly', time: schedule.time, monthDay: String(schedule.day) }
     case 'custom':
       return { ...common, scheduleKind: 'custom', time: schedule.time, customDays: String(schedule.everyDays) }
+    case 'raw':
+      return { ...common, scheduleKind: 'raw', rawRule: schedule.rule, rawText: schedule.text }
   }
-}
-
-function toLocalInput(iso: string): string {
-  const value = new Date(iso)
-  if (Number.isNaN(value.getTime())) return localDateTimeValue()
-  const offset = value.getTimezoneOffset() * 60_000
-  return new Date(value.getTime() - offset).toISOString().slice(0, 16)
-}
-
-
-export function prettyModelName(model: string): string {
-  return model.split(/[-_]/g).map((part) => {
-    if (part.toLowerCase() === 'deepseek') return 'DeepSeek'
-    if (/^v\d/i.test(part)) return part.slice(0, 1).toUpperCase() + part.slice(1)
-    if (part === '') return part
-    return part.slice(0, 1).toUpperCase() + part.slice(1)
-  }).join('-')
 }

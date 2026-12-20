@@ -2,6 +2,22 @@
 
 [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.6.0 — 2026-12-20
+
+**Breaking change**: the plugin is now a front-end extension of the built-in scheduled tasks and no longer implements a scheduler.
+
+- No longer disables the official `schedule` and `ui-schedule` plugins, and no longer registers a Host service, the `automation_create` / `automation_manage` tools, a system prompt, the approval hook, or the `/dsh-automation` RPC. Scheduling, delivery, storage, and model tools are owned by `dsh-schedule` (`schedule_create` / `schedule_list` / `schedule_view` / `schedule_edit`); the Host entry is an empty `apply`.
+- The Scheduled Tasks sidebar tab reads the official catalog (`remote.schedule.catalog`) and delivery records (`history`), refreshes on `schedule/changed` and connection resets, and runs / pauses / resumes / deletes through the official `run` and `edit`.
+- Create and edit keep the existing form and submit to the official `create` / `edit`. Time rules map one-to-one onto the official typed timings (at / every / daily / weekly / cron); every-N-days uses an RRULE with a time-zone anchor, and complex RRULEs or Crons created by the Agent are kept as written and edited as raw text. Edits submit only changed fields with `expectedUpdatedAt`; conflicts prompt a refresh.
+- Form fields are reduced to what the official API supports: the destination (a new conversation each run / one new conversation, reused / the current conversation), the working directory (or the Host default), and the Agent preset. The permission boundary, model/reasoning-effort, and skills pickers are gone.
+- Conversations created by scheduled tasks are hidden from Project Sessions and shown only under Scheduled Tasks; tasks that deliver into a conversation you already have leave it in place. The conversation id reserved by a `new_once` target is remembered in localStorage so it is still recognized after the official target becomes `session`.
+- Collapses the official Automations nav row by shadowing the `schedules` cell of `sidebar.panellist` at a lower priority and hiding the row; the official page stays listed in the sidebar's More menu. Without the official `ui-schedule` nothing is registered.
+- The Scheduled Tasks sidebar now groups deliveries by their target Session: multiple deliveries to the same reused Session (a `session` target, a converted `new_once` target, or repeated manual runs) collapse into one row with the latest delivery time and running state. Previously every delivery record rendered as another row keyed by the same session id, duplicating React keys and making a manual run appear to start multiple sessions and add multiple records.
+- Fixes a DSH 0.3.0 startup hang: the official row was detected through `entriesOfSlot`, which only returns the shadowing winner, so the plugin's own priority -1 shadow hid the official entry, caused a false "unregistered" result and re-registered/unregistered the shadow forever in a microtask loop. Detection now reads the raw slot ledger. Since DSH 0.3's More menu only lists unpinned panels, the plugin also registers a `sidebar.panellist.actions` row that opens the official Automations page.
+- The settings icon now uses the official `settings.section.icon` slot instead of a MutationObserver; "Run history" becomes "Deliveries", since official receipts only confirm inbox delivery.
+- Supports DSH 0.3.x only: adds `engines.dsh: ^0.3.0-rc.4`, bumps dev dependencies to `0.3.0-rc.4`, drops Host implementation packages from peer dependencies, and adds `@deepseek-ai/dsh-schedule`.
+- The legacy `dsh_automation` storage (tasks and run records) and `dsh-automation-session-*` conversations are no longer read; migrate or delete them yourself.
+
 ## 0.5.3 — 2026-12-19
 
 - Scheduled automation runs now send their first message with `source: { kind: 'user' }`, allowing the official Goal tools (`create_goal` / `update_goal`) to pass their direct-human turn authorization check.

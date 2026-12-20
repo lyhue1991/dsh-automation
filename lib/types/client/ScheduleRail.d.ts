@@ -1,6 +1,6 @@
 import { type ComponentType, type ReactNode } from 'react';
 import type { SessionSelector, Translate, WorkspaceSelector } from './contracts.js';
-import type { AutomationRuntime } from './runtime.js';
+import type { AutomationRuntime } from './schedule-runtime.js';
 import type { NativeTabRegistry } from './native-tabs.js';
 export declare function ScheduleRail({ t, runtime, openSession, }: {
     readonly t: Translate;

@@ -6,8 +6,7 @@ import {
   Modal,
   type MenuEntry,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { ClientRpc, ModelTranslate, SessionSelector, Translate, WorkspaceSelector } from './contracts.js'
-import type { PermissionTranslate } from './permissions.js'
+import type { SessionSelector, Translate, WorkspaceSelector } from './contracts.js'
 import {
   ArchiveIcon,
   BranchIcon,
@@ -18,7 +17,7 @@ import {
   PauseIcon,
   PencilIcon,
   PlayIcon,
-  RefreshIcon,
+  PlayOutlineIcon,
   RunningStateDot,
   TrashIcon,
 } from './icons.js'
@@ -32,8 +31,8 @@ import {
   type NativeSessionMenuState,
 } from './native-session-menu.js'
 import { archiveScheduledGroup, hasArchiveManagerPlugin, scheduledGroupShowsActiveFolder } from './native-group-actions.js'
-import { isTransportError, type AutomationRuntime } from './runtime.js'
-import type { AutomationViewModel } from './protocol.js'
+import { scheduleErrorMessage, type AutomationRuntime } from './schedule-runtime.js'
+import type { AutomationSnapshot, AutomationViewModel } from './protocol.js'
 import { formatSchedule, formatWithin } from './helpers.js'
 import { applyWorkspaceBrowserQuery, formatRunStamp, groupScheduledSessions, keepScheduledSessionLink, scheduledSessionsView, type NativeSessionLike } from './schedule-rail-model.js'
 import { WorkspaceToolbar } from './workspace-toolbar.js'
@@ -54,10 +53,7 @@ const EMPTY_SESSION_BY_ID: Record<string, NativeSessionLike> = {}
 
 export function NativeScheduleSessionList(props: {
   readonly t: Translate
-  readonly permissionT?: PermissionTranslate
-  readonly modelT?: ModelTranslate
   readonly runtime: AutomationRuntime
-  readonly rpc?: ClientRpc
   readonly openSession?: (sessionId: string) => void
   readonly useSessions?: SessionSelector
   readonly useWorkspaces?: WorkspaceSelector
@@ -66,7 +62,7 @@ export function NativeScheduleSessionList(props: {
   readonly deleteSession?: (sessionId: string) => void | Promise<void>
   readonly forkSession?: (sessionId: string) => void | Promise<void>
 }): JSX.Element {
-  const { t, permissionT, modelT, runtime, rpc, openSession, useSessions, useWorkspaces, renameSession, archiveSession, forkSession } = props
+  const { t, runtime, openSession, useSessions, useWorkspaces, renameSession, archiveSession, forkSession } = props
   const state = useSyncExternalStore(runtime.source.subscribe, runtime.source.getSnapshot, runtime.source.getSnapshot)
   const selectedId = useSessions ? useSessions(snap => snap.current ?? null) : null
   const sessionById: Record<string, NativeSessionLike> = useSessions
@@ -89,6 +85,9 @@ export function NativeScheduleSessionList(props: {
   const [archiveManagerInstalled, setArchiveManagerInstalled] = useState(() => typeof document !== 'undefined' && hasArchiveManagerPlugin(document))
   const [query, setQuery] = useState('')
   const archived = useMemo(() => new Set(archivedIds), [archivedIds])
+  const sessionMentions = useMemo(() => Object.entries(sessionById)
+    .map(([id, session]) => ({ id, ...((session.title ?? session.displayTitle) === undefined ? {} : { title: session.title ?? session.displayTitle }) }))
+    .filter(item => !archived.has(item.id)), [sessionById, archived])
   const listedIds: readonly string[] | undefined = useSessions
     ? useSessions(snap => Array.isArray(snap.ids) ? snap.ids : undefined)
     : undefined
@@ -101,17 +100,17 @@ export function NativeScheduleSessionList(props: {
     const snapshot = state.snapshot
     if (snapshot === undefined) return []
     const automationById = new Map(snapshot.automations.map(item => [item.id, item]))
-    return groupScheduledSessions(snapshot.automations, snapshot.runs, false).map((group) => ({
+    return groupScheduledSessions(snapshot.automations, snapshot.runs).map((group) => ({
       ...group,
       automation: automationById.get(group.id),
       sessions: group.sessions.filter((session) => keepScheduledSessionLink(session.id, archived, presentIds)).map((session) => {
-        const run = snapshot.runs.find((item) => item.sessionId === session.id)
+        const run = snapshot.runs.find((item) => item.automationId === group.id && item.sessionId === session.id)
+        const latestAt = session.latestAt ?? (run && (run.deliveredAt || run.scheduledFor)) ?? ''
         return {
           ...session,
-          title: formatRunStamp((run && (run.startedAt || run.scheduledFor)) || ''),
-          updatedAt: (run && (run.startedAt || run.scheduledFor)) || '',
+          title: formatRunStamp(latestAt),
+          updatedAt: latestAt,
           running: session.running || sessionById[session.id]?.running === true,
-          runStatus: run?.status,
         }
       }),
     }))
@@ -127,7 +126,7 @@ export function NativeScheduleSessionList(props: {
   }, [])
   const canArchiveGroup = archiveManagerInstalled && archiveSession !== undefined
   const reportActionError = (caught: unknown): void => {
-    setActionError(isTransportError(caught) ? t('error.offline') : caught instanceof Error ? caught.message : t('error.action'))
+    setActionError(scheduleErrorMessage(caught, t))
   }
   const confirmArchiveGroup = (): void => {
     if (archiveGroupTarget === undefined || archiveSession === undefined || archiveGroupBusy) return
@@ -211,7 +210,6 @@ export function NativeScheduleSessionList(props: {
                         hoverTitle={String(sessionById[session.id]?.displayTitle ?? sessionById[session.id]?.title ?? group.name)}
                         updatedAt={session.updatedAt}
                         running={session.running}
-                        {...(session.runStatus === undefined ? {} : { runStatus: session.runStatus })}
                         selected={selectedId === session.id}
                         menuOpen={openMenu?.id === session.id}
                         menuPoint={openMenu === null || openMenu.id !== session.id ? { x: 8, y: 8 } : { x: openMenu.x, y: openMenu.y }}
@@ -280,25 +278,22 @@ export function NativeScheduleSessionList(props: {
           setDeleteTaskBusy(true)
           void runtime.mutateAutomation(target.id, 'delete')
             .then(() => { setDeleteTaskTarget(undefined); setDeleteTaskError(undefined) })
-            .catch((caught: unknown) => { setDeleteTaskError(isTransportError(caught) ? t('error.offline') : caught instanceof Error ? caught.message : t('error.action')) })
+            .catch((caught: unknown) => { setDeleteTaskError(scheduleErrorMessage(caught, t)) })
             .finally(() => setDeleteTaskBusy(false))
         }}
       />
-      {editTaskTarget !== undefined && state.snapshot !== undefined && permissionT !== undefined && modelT !== undefined && (
+      {editTaskTarget !== undefined && state.snapshot !== undefined && (
         <AutomationTaskEditor
           item={editTaskTarget}
           snapshot={state.snapshot}
           t={t}
-          permissionT={permissionT}
-          modelT={modelT}
           runtime={runtime}
-          {...(rpc === undefined ? {} : { rpc })}
-          sessions={Object.entries(sessionById).map(([id, session]) => ({ id, ...((session.title ?? session.displayTitle) === undefined ? {} : { title: session.title ?? session.displayTitle }) }))}
+          sessions={sessionMentions}
           onClose={() => setEditTaskTarget(undefined)}
         />
       )}
-      {creatingTask && state.snapshot !== undefined && permissionT !== undefined && modelT !== undefined && (
-        <AutomationTaskCreator snapshot={state.snapshot} t={t} permissionT={permissionT} modelT={modelT} runtime={runtime} {...(rpc === undefined ? {} : { rpc })} sessions={Object.entries(sessionById).map(([id, session]) => ({ id, ...((session.title ?? session.displayTitle) === undefined ? {} : { title: session.title ?? session.displayTitle }) }))} onClose={() => setCreatingTask(false)} />
+      {creatingTask && state.snapshot !== undefined && (
+        <AutomationTaskCreator snapshot={state.snapshot} t={t} runtime={runtime} sessions={sessionMentions} onClose={() => setCreatingTask(false)} />
       )}
     </div>
   )
@@ -355,7 +350,7 @@ function NativeScheduleGroupRow(props: {
   const items: MenuEntry[] = [
     { id: 'task-settings', label: t('session.taskSettings'), icon: <PencilIcon width={16} height={16} /> },
     { id: 'run-task', label: t('menu.run'), icon: <PlayIcon width={16} height={16} /> },
-    { id: 'toggle-task', label: automation?.status === 'active' ? t('menu.pause') : t('menu.resume'), icon: automation?.status === 'active' ? <PauseIcon width={16} height={16} /> : <RefreshIcon width={16} height={16} /> },
+    { id: 'toggle-task', label: automation?.status === 'active' ? t('menu.pause') : t('menu.resume'), icon: automation?.status === 'active' ? <PauseIcon width={16} height={16} /> : <PlayOutlineIcon width={16} height={16} /> },
     { id: 'delete-task', label: t('menu.delete'), icon: <TrashIcon width={16} height={16} />, danger: true },
     ...(canArchiveGroup
       ? [
@@ -419,7 +414,7 @@ function NativeScheduleGroupRow(props: {
             <div className='dsh-st-n-hover-title'>{name}</div>
             <div className='dsh-st-n-hover-state'>
               <span className={automation?.status === 'active' ? 'dsh-st-n-hover-dot is-run' : 'dsh-st-n-hover-dot'} />
-              {automation?.status === 'paused' ? t('status.paused') : t('status.active')}
+              {automation?.status === 'paused' ? t('status.paused') : automation?.status === 'ended' ? t('status.ended') : t('status.active')}
             </div>
             {automation !== undefined && <div className='dsh-st-n-hover-schedule'>
               <span className='dsh-st-chip'><ClockIcon />{formatSchedule(automation.schedule, t)}</span>
@@ -440,7 +435,6 @@ function NativeSessionRow(props: {
   readonly hoverTitle?: string
   readonly updatedAt: string
   readonly running: boolean
-  readonly runStatus?: string
   readonly selected: boolean
   readonly menuOpen: boolean
   readonly menuPoint: { readonly x: number; readonly y: number }
@@ -451,7 +445,7 @@ function NativeSessionRow(props: {
   readonly archiveSession?: (sessionId: string) => void | Promise<void>
   readonly forkSession?: (sessionId: string) => void | Promise<void>
 }): JSX.Element {
-  const { t, id, title, hoverTitle, updatedAt, running, runStatus, selected, menuOpen, menuPoint, onToggleMenu, onCloseMenu, onOpen, renameSession, archiveSession, forkSession } = props
+  const { t, id, title, hoverTitle, updatedAt, running, selected, menuOpen, menuPoint, onToggleMenu, onCloseMenu, onOpen, renameSession, archiveSession, forkSession } = props
   const rowRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const hoverRef = useRef<HTMLDivElement>(null)
@@ -524,7 +518,7 @@ function NativeSessionRow(props: {
     : null
   return (
     <div className={rowClass} ref={rowRef} role='treeitem' tabIndex={0} aria-selected={selected} data-n-menu-root={id} onClick={onOpen} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen() } }} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); onToggleMenu(event) }}>
-      <span className='dsh-st-n-slot'>{runStatus === 'succeeded' ? <span className='dsh-st-n-status-dot is-success' /> : runStatus !== undefined && runStatus !== 'running' && runStatus !== 'queued' ? <span className='dsh-st-n-status-dot is-error' /> : running ? <RunningStateDot /> : null}</span>
+      <span className='dsh-st-n-slot'>{running ? <RunningStateDot /> : null}</span>
       <span className='dsh-st-n-title'>{title}</span>
       <span className='dsh-st-n-time'>{relativeTime(updatedAt, t)}</span>
       <span className='dsh-st-n-acts'>

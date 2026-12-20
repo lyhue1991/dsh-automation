@@ -1,10 +1,9 @@
 import { Component, createElement, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
 import type { SessionSelector, Translate, WorkspaceSelector } from './contracts.js'
 import { ClockIcon, RunningStateDot } from './icons.js'
-import type { AutomationRuntime } from './runtime.js'
+import type { AutomationRuntime } from './schedule-runtime.js'
 import {
   filterTaskSessionState,
-  collectScheduledSessionIds,
   filterWorkspaceListState,
   groupNativeTaskSessions,
   groupScheduledSessions,
@@ -22,6 +21,7 @@ import { NativeScheduleSessionList } from './native-session-list.js'
 import type { NativeSidebarTab as ExtraSidebarTab, NativeTabRegistry } from './native-tabs.js'
 
 const EMPTY_EXTRA_TABS: ExtraSidebarTab[] = []
+const EMPTY_IDS: readonly string[] = []
 const noopSubscribe = (_listener: () => void): (() => void) => () => undefined
 
 class OfficialTreeGuard extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
@@ -66,7 +66,7 @@ export function ScheduleRail({
 
   const groups = useMemo(() => {
     if (snapshot === undefined) return []
-    return groupScheduledSessions(snapshot.automations, snapshot.runs, false)
+    return groupScheduledSessions(snapshot.automations, snapshot.runs)
   }, [snapshot])
 
   return (
@@ -151,15 +151,16 @@ export function NativeScheduleShell({
   )
   const currentId = useSessions?.((state) => state?.current ?? null)
   const automationState = useSyncExternalStore(runtime.source.subscribe, runtime.source.getSnapshot, runtime.source.getSnapshot)
-  const scheduledIds = useMemo(() => collectScheduledSessionIds(automationState.snapshot?.runs), [automationState.snapshot])
+  // 只有「由定时任务创建的会话」从项目会话里隐藏；任务投递到的用户自己的会话照常展示。
+  const hiddenIds = useMemo(() => new Set(automationState.snapshot?.hiddenSessionIds ?? EMPTY_IDS), [automationState.snapshot?.hiddenSessionIds])
   const useFilteredSessions = useCallback<SessionSelector>((selector, eq) => {
     if (useSessions === undefined) return selector({ ids: [], byId: {}, current: null })
-    return useSessions(state => selector(filterTaskSessionState(state, scheduledIds)), eq)
-  }, [useSessions, scheduledIds])
+    return useSessions(state => selector(filterTaskSessionState(state, hiddenIds)), eq)
+  }, [useSessions, hiddenIds])
   const useFilteredWorkspaces = useCallback<WorkspaceSelector>((selector, eq) => {
     if (useWorkspaces === undefined) return selector({ items: [], archivedSessionIds: [] })
-    return useWorkspaces(state => selector(filterWorkspaceListState(state, scheduledIds)), eq)
-  }, [useWorkspaces, scheduledIds])
+    return useWorkspaces(state => selector(filterWorkspaceListState(state, hiddenIds)), eq)
+  }, [useWorkspaces, hiddenIds])
 
   useEffect(() => {
     try { window.localStorage.setItem(NATIVE_SIDEBAR_TAB_KEY, tab) }
@@ -177,12 +178,12 @@ export function NativeScheduleShell({
     const previous = previousCurrentId.current
     previousCurrentId.current = currentId
     if (!shouldFollowSessionTab(previous, currentId)) return
-    const next = tabForSessionId(currentId ?? undefined, scheduledIds)
+    const next = tabForSessionId(currentId ?? undefined, hiddenIds)
     const extraIds = extraTabs.map(item => item.id)
     if (next === 'channels' && (channelsReady || extraIds.includes('channels'))) setTab('channels')
     const matched = extraTabs.find(item => currentId !== undefined && currentId !== null && item.matchSession?.(String(currentId)) === true)
     if (matched !== undefined && matched.id !== 'schedule') setTab(matched.id)
-  }, [currentId, channelsReady, extraTabs, scheduledIds])
+  }, [currentId, channelsReady, extraTabs, hiddenIds])
 
   const rawOfficialProps = { ...(hostProps ?? {}), ...(wide === undefined ? {} : { wide }) }
   const filteredOfficialProps = {

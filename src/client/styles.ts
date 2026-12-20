@@ -81,9 +81,9 @@ const CSS_TEXT = `
 .dsh-st-group:before{content:'';position:absolute;top:8px;bottom:0;left:4px;width:1px;background:rgba(255,255,255,.08)}
 .dsh-st-group h3{margin:0 0 10px;font-size:13px;font-weight:600}
 .dsh-st-run{position:relative;margin:0 0 12px}
-.dsh-st-run:after{content:'';position:absolute;top:6px;left:-18px;width:7px;height:7px;border-radius:50%;background:#34c759}
-.dsh-st-run.is-failed:after,.dsh-st-run.is-interrupted:after{background:#ff6b6b}
-.dsh-st-run.is-queued:after,.dsh-st-run.is-skipped:after,.dsh-st-run.is-cancelled:after{background:#8b8f98}
+/* 回执只表示已投递：中性圆点；仍在执行的投递用主题色。 */
+.dsh-st-run:after{content:'';position:absolute;top:6px;left:-18px;width:7px;height:7px;border-radius:50%;background:#8b8f98}
+.dsh-st-run.is-running:after{background:var(--dsw-alias-border-active,#4b7cff)}
 .dsh-st-run strong{display:block;margin-bottom:4px;font-size:14px}
 .dsh-st-run p{display:flex;gap:10px;margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px}
 .dsh-st-error{color:#ff6b6b;font-size:12px}
@@ -210,7 +210,14 @@ const CSS_TEXT = `
 .dsh-st-n-status-dot{width:8px;height:8px;border-radius:50%;background:#34c759;display:block;flex:none}.dsh-st-n-status-dot.is-error{background:#ff5f57}
 .dsh-st-n-hover-dot{background:#f2c94c}.dsh-st-n-hover-dot.is-run{background:#34c759}
 .dsh-st-n-hover-schedule{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:10px;padding-top:10px;border-top:1px dashed var(--dsw-alias-border-l2,rgba(255,255,255,.1));font-size:12px;line-height:18px}.dsh-st-n-hover-schedule .dsh-st-chip{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dsh-st-n-hover-schedule .dsh-st-n-hover-time{width:100%;text-align:left}
-.dsh-st-n-head-acts{max-width:64px}
+.dsh-st-n-head-acts{max-width:64px}.dsh-st-field textarea.dsh-st-raw-rule{min-height:64px;font-family:var(--dsw-font-family-mono,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:1.5;resize:vertical}
+.dsh-st-field-hint{margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.5}
+.dsh-st-card-state{margin-right:auto;font-size:12px;color:var(--dsw-alias-label-secondary)}
+.dsh-st-card.is-ended{opacity:.72}
+.dsh-st-link{border:0;background:transparent;color:var(--dsw-alias-label-link,#4b7cff);font:inherit;font-size:12px;cursor:pointer;padding:0}
+[data-dsh-automation-hidden-panel]{display:none!important}
+.dsh-st-panel-cloaker{display:inline-flex}
+
 `
 
 export function installStyles(): () => void {

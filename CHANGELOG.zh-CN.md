@@ -2,6 +2,22 @@
 
 [English](CHANGELOG.md)
 
+## 0.6.0 — 2026-12-20
+
+**破坏性变更**：插件改为官方定时任务的前端扩展，不再实现调度引擎。
+
+- 不再禁用官方 `schedule` 与 `ui-schedule`，也不再注册 Host 服务、`automation_create` / `automation_manage` 工具、系统提示词、审批钩子和 `/dsh-automation` RPC；调度、投递、存储和模型工具全部交给官方 `dsh-schedule`（`schedule_create` / `schedule_list` / `schedule_view` / `schedule_edit`）。Host 入口只剩空的 `apply`。
+- 侧栏「定时任务」页签改读官方目录（`remote.schedule.catalog`）和投递记录（`history`），监听 `schedule/changed` 与连接重置刷新；立即运行、暂停/恢复、删除走官方 `run` / `edit`。
+- 新建和编辑保留原表单体验，提交到官方 `create` / `edit`：时间规则与官方带类型时间（at / every / daily / weekly / cron）一一对应，「每 N 天」用带时区锚点的 RRULE 表达；Agent 创建的复杂 RRULE / Cron 原样保留，在表单里以原文编辑。编辑只提交真正改动的字段并带 `expectedUpdatedAt`，冲突时提示刷新。
+- 表单字段收敛到官方能力：执行位置（每次新建对话 / 新建对话并复用 / 当前关联对话）、工作目录（可为宿主默认）、Agent 预设；移除权限边界、模型与推理等级、技能选择。
+- 由定时任务创建的会话从「项目会话」隐藏，只在「定时任务」页签展示；投递到用户已有会话的任务不影响该会话。`new_once` 目标预留的会话 id 记在 localStorage，官方把目标改写成 `session` 后仍能识别。
+- 收起官方「自动化任务」导航行：以更低优先级遮蔽 `sidebar.panellist` 的 `schedules` 一格并隐藏该行；「更多」菜单仍列出官方页面。没有安装官方 `ui-schedule` 时不注册遮蔽项。
+- 左侧栏「定时任务」按目标会话合并投递：同一会话收到多次投递（目标是 `session`、`new_once` 转换后的会话或多次手动触发）只显示一行，取最近一次投递时间并合并运行态。此前每条投递记录都按相同的 sessionId 渲染成独立会话行，导致 React key 重复、DOM 行累加，手动触发一次看起来会启动多个会话并增加多条记录。
+- 修复 DSH 0.3.0 启动卡死：此前用 `entriesOfSlot` 判断官方「自动化任务」行是否存在，而该接口只返回遮蔽后的胜者，本插件的 priority -1 遮蔽项会把官方条目挤掉，导致误判官方已卸载并在微任务里无限注册 / 注销遮蔽项。现改为读取原始注册账本；同时因为 DSH 0.3 的「更多」菜单只列出未固定面板，插件额外注册 `sidebar.panellist.actions` 一行来打开官方「自动化任务」页面。
+- 设置页图标改走官方 `settings.section.icon` 槽位，移除 MutationObserver 替换图标的做法；「执行记录」改为「投递记录」——官方回执只表示指令已投递到会话收件箱。
+- 只支持 DSH 0.3.x：新增 `engines.dsh: ^0.3.0-rc.4`，dev 依赖升级到 `0.3.0-rc.4`，peer 依赖移除 Host 实现包并加入 `@deepseek-ai/dsh-schedule`。
+- 旧版 `dsh_automation` 存储（任务与运行记录）和 `dsh-automation-session-*` 会话不再读取，需要自行迁移或删除。
+
 ## 0.5.3 — 2026-12-19
 
 - 定时任务执行时的首条消息 source 改为 `{ kind: 'user' }`，使官方 Goal 工具（`create_goal` / `update_goal`）的人类轮次授权校验通过。

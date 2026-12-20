@@ -2,7 +2,7 @@
 
   # DSH Automation
 
-  **在独立 DSH Session 中按计划执行编码任务**
+  **官方定时任务的前端扩展：在左侧栏「项目会话」旁管理定时任务**
 
   [English](README.md) · [更新日志](CHANGELOG.zh-CN.md) · [Apache-2.0](LICENSE)
 
@@ -17,13 +17,26 @@ DSH Automation 是社区维护的 [DeepSeek Harness](https://github.com/deepseek
 
 衍生自 Apache-2.0 开源原版 [@michengai/dsh-automation](https://github.com/MichengAI/dsh-automation)，详见 [NOTICE](NOTICE)。
 
+从 0.6.0 起，本插件不再自带调度引擎，而是官方定时任务的**前端扩展**：调度、投递、存储和模型工具（`schedule_create` / `schedule_list` / `schedule_view` / `schedule_edit`）全部由 DSH 自带的 `dsh-schedule` 提供，本插件只负责界面。
+
 ## 主要功能
 
-- **定时编码任务** — 每次到期都在新的 Agent 和 Session 中运行。
-- **完整调度控制** — 不重复、每小时、每天、每周、每月、间隔和自定义间隔天数。
-- **双入口管理** — 在「设置 → 定时任务」管理，或在任意对话里描述即可创建。
-- **工作区限定** — 可选工作目录、模型、技能和 Host 任意权限预设。
-- **持久化记录** — 每次运行的状态都会记录并支持筛选。
+- **侧栏「定时任务」页签** — 与「项目会话」并排，按任务分组展示投递会话；支持搜索、立即运行、暂停/恢复、删除和整组归档。
+- **会话各归其位** — 由定时任务创建的会话只出现在「定时任务」里，不再混进「项目会话」；投递到你已有会话的任务不影响该会话。
+- **收起官方「自动化任务」导航行** — 官方页面仍可从侧栏「更多」菜单进入。
+- **原表单新建与编辑** — 不跳转官方页面；时间规则与官方带类型时间一一对应，Agent 创建的复杂 RRULE 原样保留。
+- **设置 → 定时任务** — 任务卡片与投递记录，也可在任意对话里描述需求让 Agent 创建。
+
+## 环境要求
+
+- DSH 0.3.x（`engines.dsh: ^0.3.0-rc.4`）。
+- 官方 `schedule` 与 `ui-schedule` 保持启用；本插件不再禁用它们。
+
+## 从 0.5.x 升级
+
+- 不再提供 Host 服务、`automation_create` / `automation_manage` 工具与 `/dsh-automation` RPC；请改用官方 `schedule_*` 工具。
+- 旧版 `dsh_automation` 存储（任务与运行记录）和 `dsh-automation-session-*` 会话不再读取，升级前请自行迁移或删除。
+- 任务不再带权限边界、模型/推理等级和技能选择；官方只支持为创建的会话指定工作目录和 Agent 预设。
 
 ## 安装
 
@@ -36,7 +49,7 @@ dsh plugin --profile web add @lyhue1991/dsh-automation@latest --registry=https:/
 dsh --profile web --dump-config
 ```
 
-重启 DSH Web 并在浏览器硬刷新。需要钉死某一版时，把 `@latest` 换成 `@0.1.0`。
+重启 DSH Web 并在浏览器硬刷新。需要钉死某一版时，把 `@latest` 换成 `@0.6.0`。
 
 从源码安装（需 Node.js 22.19+），克隆仓库后：
 

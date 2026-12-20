@@ -13,14 +13,13 @@ import {
 function automation(id: string, name: string): AutomationViewModel {
   return {
     id,
-    revision: 1,
     name,
     prompt: name,
     status: 'active',
-    schedule: { kind: 'daily', time: '09:00' },
-    scheduleSummary: '09:00',
+    schedule: { kind: 'daily', time: '09:00', timeZone: 'Asia/Shanghai' },
     timeZone: 'Asia/Shanghai',
-    permission: 'read-only',
+    targetKind: 'new',
+    executionActive: false,
     createdAt: '2026-08-27T00:00:00.000Z',
     updatedAt: '2026-08-27T00:00:00.000Z',
   }
@@ -28,12 +27,12 @@ function automation(id: string, name: string): AutomationViewModel {
 
 function run(automationId: string, sessionId: string): AutomationRunViewModel {
   return {
-    id: `run-${sessionId}`,
+    id: `${automationId}:${sessionId}`,
     automationId,
     automationName: automationId,
-    status: 'succeeded',
-    trigger: 'schedule',
+    status: 'delivered',
     scheduledFor: '2026-08-27T00:00:00.000Z',
+    deliveredAt: '2026-08-27T00:00:00.000Z',
     sessionId,
   }
 }

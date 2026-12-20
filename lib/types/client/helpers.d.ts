@@ -1,50 +1,46 @@
 import type { Translate } from './contracts.js';
-import type { AutomationSchedule, AutomationSnapshot, AutomationViewModel, CreateAutomationInput, ModelOption, WorkspaceOption } from './protocol.js';
-export type ScheduleKind = 'once' | 'interval' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'custom';
+import type { AutomationSchedule, AutomationSnapshot, AutomationViewModel, CreateAutomationInput, DeliveryTargetKind, WorkspaceOption } from './protocol.js';
+/** `raw` 保留无法用结构化控件表达的 Cron / RRULE 原文。 */
+export type ScheduleKind = 'once' | 'interval' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'custom' | 'raw';
 export interface AutomationFormState {
     readonly name: string;
     readonly prompt: string;
     readonly scheduleKind: ScheduleKind;
     readonly onceAt: string;
     readonly everyMinutes: string;
-    readonly intervalAnchor: string;
     readonly time: string;
     readonly weekdays: readonly number[];
     readonly hourlyMinute: string;
     readonly monthDay: string;
     readonly customDays: string;
+    readonly rawRule: 'cron' | 'rrule';
+    readonly rawText: string;
     readonly timeZone: string;
-    readonly permission: CreateAutomationInput['permission'];
+    readonly targetKind: DeliveryTargetKind;
+    /** 工作区 id；空串表示使用宿主默认目录。 */
     readonly workspaceId: string;
-    readonly modelKey: string;
-    readonly reasoningEffort: string;
-    readonly skills: readonly string[];
+    /** Agent 预设 id；空串表示宿主默认预设。 */
     readonly agentPreset: string;
 }
-export type FormErrorKey = 'form.error.name' | 'form.error.prompt' | 'form.error.once' | 'form.error.interval' | 'form.error.weekdays' | 'form.error.workspace';
+export type FormErrorKey = 'form.error.name' | 'form.error.nameTooLong' | 'form.error.prompt' | 'form.error.once' | 'form.error.interval' | 'form.error.weekdays' | 'form.error.rule' | 'form.error.timeZone';
 export declare class AutomationFormError extends Error {
     readonly key: FormErrorKey;
     constructor(key: FormErrorKey);
 }
-/** Chat 点选技能后写入输入框的 `/name` 文本。优先用合法技能名，否则回退到目录 id。 */
-export declare function skillGestureToken(skill: {
-    readonly id: string;
-    readonly name: string;
-}): string;
-/** 在光标处插入技能手势；已存在相同 token 时不重复插入。 */
-export declare function insertSkillGesture(prompt: string, token: string, caret: number): {
-    readonly text: string;
-    readonly caret: number;
-};
+/** 官方对任务名的上限。 */
+export declare const TITLE_MAX_LENGTH = 120;
 export declare function localDateTimeValue(date?: Date): string;
-export declare function defaultFormState(now?: Date, workspaces?: readonly WorkspaceOption[], defaultModel?: ModelOption | null, defaultPermission?: string, defaultPreset?: string): AutomationFormState;
-export declare function buildCreateInput(form: AutomationFormState, workspaces: readonly WorkspaceOption[], models: readonly ModelOption[], now?: Date, options?: {
+export declare function defaultFormState(now?: Date, workspaces?: readonly WorkspaceOption[]): AutomationFormState;
+/** 表单里结构化控件的取值 → 视图模型的时间规则。 */
+export declare function scheduleFromForm(form: AutomationFormState): AutomationSchedule;
+export declare function buildCreateInput(form: AutomationFormState, workspaces: readonly WorkspaceOption[], now?: Date, options?: {
     readonly allowPastOnce?: boolean;
 }): CreateAutomationInput;
 export interface OverviewStats {
     readonly total: number;
     readonly active: number;
-    readonly attention: number;
+    /** 最近一次投递仍在执行中的任务数。 */
+    readonly running: number;
     readonly nextRunAt?: string;
 }
 export declare function deriveOverview(snapshot: AutomationSnapshot): OverviewStats;
@@ -56,10 +52,9 @@ export declare function workspaceLabel(item: {
     readonly cwd?: string;
 }, workspaces: readonly WorkspaceOption[]): string;
 export declare function formatWithin(iso: string, now: Date, t: Translate): string;
-export declare function formatDuration(startedAt?: string, finishedAt?: string): string | undefined;
 export declare function clockTime(iso: string): string;
 export type HistoryRange = 'day' | 'week' | 'month';
-export declare const HISTORY_STATUS_OPTIONS: readonly ["succeeded", "failed", "interrupted", "running", "queued", "skipped", "cancelled"];
+export declare const HISTORY_STATUS_OPTIONS: readonly ["delivered", "running"];
 export type AutomationSortKey = 'created' | 'planned';
 export type AutomationSortDirection = 'asc' | 'desc';
 export interface HistoryGroup {
@@ -82,5 +77,5 @@ export declare function readSortDefault(storage: SortPreferenceStorage | undefin
 } | undefined;
 export declare function writeSortDefault(storage: SortPreferenceStorage, storageKey: string, key: AutomationSortKey, direction: AutomationSortDirection): void;
 export declare function groupHistory(runs: readonly import('./protocol.js').AutomationRunViewModel[], range: HistoryRange, now: Date, t: Translate): HistoryGroup[];
-export declare function formFromAutomation(item: import('./protocol.js').AutomationViewModel, workspaces?: readonly WorkspaceOption[], defaultModel?: ModelOption | null, defaultPermission?: string): AutomationFormState;
-export declare function prettyModelName(model: string): string;
+/** 官方任务 → 编辑表单的初始取值。 */
+export declare function formFromAutomation(item: AutomationViewModel, workspaces?: readonly WorkspaceOption[]): AutomationFormState;
