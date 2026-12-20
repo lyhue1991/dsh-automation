@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { Translate } from './contracts.js'
 import type { AgentPresetOption, AutomationViewModel, WorkspaceOption } from './protocol.js'
 import { AutomationFormError, defaultFormState, type AutomationFormState, type ScheduleKind } from './helpers.js'
+import { activeMentionToken, formatFileReference, type FileReferenceLister, type FileReferenceOption } from './reference-files.js'
 import { scheduleErrorMessage } from './schedule-runtime.js'
 import { FolderIcon, PresetIcon } from './icons.js'
 import { MenuHostProvider, MenuPanel, MenuRow, MenuSelect } from './menu.js'
@@ -12,8 +13,16 @@ const HOURS = Array.from({ length: 24 }, (_, index) => String(index).padStart(2,
 const MINUTES = Array.from({ length: 60 }, (_, index) => String(index).padStart(2, '0'))
 const looksLikePath = (value: string): boolean => value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value)
 
+interface ReferenceItem {
+  readonly key: string
+  readonly path: string
+  readonly directory?: boolean
+  readonly sessionId?: string
+  readonly title?: string
+}
+
 export function CreateModal({
-  t, busy, workspaces, presets, original, draft, editing, onClose, onSubmit, sessions: sessionsProp,
+  t, busy, workspaces, presets, original, draft, editing, onClose, onSubmit, sessions: sessionsProp, listFiles,
 }: {
   readonly t: Translate
   readonly busy: boolean
@@ -27,9 +36,12 @@ export function CreateModal({
   readonly onSubmit: (form: AutomationFormState) => Promise<void>
   /** 输入 `@` 时可引用的会话。 */
   readonly sessions?: readonly { readonly id: string; readonly title?: string }[]
+  /** 按所选工作区搜索文件 / 目录；缺省时只保留会话候选。 */
+  readonly listFiles?: FileReferenceLister
 }): JSX.Element {
   const [form, setForm] = useState<AutomationFormState>(() => ({ ...defaultFormState(new Date(), workspaces), ...draft }))
   const [validationError, setValidationError] = useState<string>()
+  const [fileReferences, setFileReferences] = useState<readonly FileReferenceOption[]>([])
   const update = (patch: Partial<AutomationFormState>): void => {
     setForm(current => ({ ...current, ...patch }))
     setValidationError(undefined)
@@ -70,19 +82,58 @@ export function CreateModal({
     const el = promptRef.current
     if (el !== null) caretRef.current = el.selectionStart
   }
-  const mention = mentionToken(form.prompt, caretRef.current)
-  const references = mention === null
+  const mention = activeMentionToken(form.prompt, caretRef.current)
+  const preferredSessionId = form.targetKind === 'session' && original?.targetKind === 'session' ? original.targetSessionId : undefined
+  useEffect(() => {
+    if (mention === null || listFiles === undefined) {
+      setFileReferences([])
+      return
+    }
+    const controller = new AbortController()
+    let active = true
+    void listFiles({
+      workspaceId: form.workspaceId,
+      query: mention.query,
+      ...(preferredSessionId === undefined ? {} : { sessionId: preferredSessionId }),
+    }, controller.signal).then((items) => {
+      if (active) setFileReferences(items)
+    }).catch(() => {
+      if (active) setFileReferences([])
+    })
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [mention?.query, form.workspaceId, form.targetKind, preferredSessionId, listFiles])
+  const references: readonly ReferenceItem[] = mention === null
     ? []
-    : (sessionsProp ?? [])
-      .filter(item => `${item.title ?? ''} ${item.id}`.toLowerCase().includes(mention.query.toLowerCase()))
-      .slice(0, 20)
-  const insertReference = (item: { readonly id: string; readonly title?: string }): void => {
+    : [
+        ...fileReferences.slice(0, 30).map(item => ({
+          key: `file:${item.kind}:${item.path}`,
+          path: item.path,
+          directory: item.kind === 'directory',
+        })),
+        ...(sessionsProp ?? [])
+          .filter(item => `${item.title ?? ''} ${item.id}`.toLowerCase().includes(mention.query.toLowerCase()))
+          .slice(0, 20)
+          .map(item => ({
+            key: `session:${item.id}`,
+            path: item.title ?? item.id,
+            sessionId: item.id,
+            ...(item.title === undefined ? {} : { title: item.title }),
+          })),
+      ]
+  const insertReference = (item: ReferenceItem): void => {
     if (mention === null) return
-    const label = `@[${item.title ?? item.id}](dsh-session:${encodeURIComponent(item.id)})`
+    const label = item.sessionId === undefined
+      ? formatFileReference(item.path, item.directory === true ? 'directory' : 'file', mention.quoted)
+      : `@[${item.title ?? item.sessionId}](dsh-session:${encodeURIComponent(item.sessionId)})`
+    if (label === undefined) return
     const next = form.prompt.slice(0, mention.start) + label + form.prompt.slice(caretRef.current)
     const caret = mention.start + label.length
     update({ prompt: next })
     queueMicrotask(() => { const el = promptRef.current; if (el !== null) { el.focus(); el.setSelectionRange(caret, caret); caretRef.current = caret } })
+    setFileReferences([])
   }
 
   // 已经投递到用户会话的任务可以改走新建会话，但新建的任务不能反过来指向已有会话。
@@ -210,7 +261,10 @@ export function CreateModal({
           <div className="dsh-st-prompt-card">
             <textarea ref={promptRef} value={form.prompt} placeholder={t('form.promptPlaceholder')} onChange={event => { rememberCaret(); update({ prompt: event.target.value })}} onSelect={rememberCaret} onClick={rememberCaret} onKeyUp={rememberCaret} />
             {references.length > 0 && mention !== null && <div className="dsh-st-reference-menu" role="listbox">
-              {references.map(item => <button key={item.id} type="button" onMouseDown={event => event.preventDefault()} onClick={() => insertReference(item)}><span>session</span><span>{item.title ?? item.id}</span></button>)}
+              {references.map(item => <button key={item.key} type="button" onMouseDown={event => event.preventDefault()} onClick={() => insertReference(item)}>
+                <span>{item.sessionId === undefined ? (item.directory === true ? 'folder' : 'file') : 'session'}</span>
+                <span>{item.sessionId === undefined ? (item.directory === true ? `${item.path}/` : item.path) : (item.title ?? item.sessionId)}</span>
+              </button>)}
             </div>}
             <div className="dsh-st-composer">
               <div className="dsh-st-composer-left">
@@ -303,10 +357,4 @@ function clampOnceAt(value: string): string {
   next.setSeconds(0, 0)
   const offset = next.getTimezoneOffset() * 60_000
   return new Date(next.getTime() - offset).toISOString().slice(0, 16)
-}
-
-function mentionToken(text: string, caret: number): { query: string; start: number } | null {
-  const before = text.slice(0, caret)
-  const match = before.match(/(?:^|\s)@([^\s@]*)$/)
-  return match === null ? null : { query: match[1] ?? '', start: caret - (match[1]?.length ?? 0) - 1 }
 }

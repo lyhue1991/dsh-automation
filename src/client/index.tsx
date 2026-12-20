@@ -14,6 +14,7 @@ import {
 } from './native-tabs.js'
 import { applyPrefillToDom, peekChatPrefill, subscribeChatPrefill, takeChatPrefill } from './prefill.js'
 import type { AgentPresetOption, WorkspaceOption } from './protocol.js'
+import { createReferenceFileLister } from './reference-files.js'
 import { createScheduleRuntime } from './schedule-runtime.js'
 import { NativeScheduleSessionList } from './native-session-list.js'
 import { NativeScheduleShell } from './ScheduleRail.js'
@@ -118,6 +119,7 @@ export function apply(ctx: ClientContext): void {
     workspaces: () => readWorkspaces(ctx),
     registry: createCreatedSessionRegistry(safeLocalStorage()),
   })
+  const listFiles = createReferenceFileLister(ctx)
   // 任务目录只在当前 Peer 可读时订阅；宿主在每次管理写入和投递后发出
   // `schedule/changed`，连接重置后重新读取。
   ctx.remoteAccess.whenAccess('schedule/catalog', function* () {
@@ -138,7 +140,7 @@ export function apply(ctx: ClientContext): void {
       const title = item.title ?? item.displayTitle
       return { id, ...(title === undefined ? {} : { title }) }
     })
-    return createElement(AutomationView, { t, runtime, openSession, sessions, ...(props.close === undefined ? {} : { closeSettings: props.close }) })
+    return createElement(AutomationView, { t, runtime, openSession, sessions, listFiles, ...(props.close === undefined ? {} : { closeSettings: props.close }) })
   }))
   ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
     name: 'settings.section.icon',
@@ -247,6 +249,7 @@ export function apply(ctx: ClientContext): void {
           return createElement(NativeScheduleSessionList, {
             t,
             runtime,
+            listFiles,
             openSession: opener,
             ...(isSessionSelector(props.useSessions) ? { useSessions: props.useSessions } : {}),
             ...(isWorkspaceSelector(props.useWorkspaces) ? { useWorkspaces: props.useWorkspaces } : {}),
@@ -306,6 +309,7 @@ export function apply(ctx: ClientContext): void {
           return createElement(NativeScheduleShell, {
             t,
             runtime,
+            listFiles,
             hostProps: innerProps as Record<string, unknown>,
             openSession: opener,
             ...(archiveSession === undefined ? {} : { archiveSession }),

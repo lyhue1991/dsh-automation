@@ -31,6 +31,7 @@ import {
   type NativeSessionMenuState,
 } from './native-session-menu.js'
 import { archiveScheduledGroup, hasArchiveManagerPlugin, scheduledGroupShowsActiveFolder } from './native-group-actions.js'
+import type { FileReferenceLister } from './reference-files.js'
 import { scheduleErrorMessage, type AutomationRuntime } from './schedule-runtime.js'
 import type { AutomationSnapshot, AutomationViewModel } from './protocol.js'
 import { formatSchedule, formatWithin } from './helpers.js'
@@ -54,6 +55,7 @@ const EMPTY_SESSION_BY_ID: Record<string, NativeSessionLike> = {}
 export function NativeScheduleSessionList(props: {
   readonly t: Translate
   readonly runtime: AutomationRuntime
+  readonly listFiles?: FileReferenceLister
   readonly openSession?: (sessionId: string) => void
   readonly useSessions?: SessionSelector
   readonly useWorkspaces?: WorkspaceSelector
@@ -62,7 +64,7 @@ export function NativeScheduleSessionList(props: {
   readonly deleteSession?: (sessionId: string) => void | Promise<void>
   readonly forkSession?: (sessionId: string) => void | Promise<void>
 }): JSX.Element {
-  const { t, runtime, openSession, useSessions, useWorkspaces, renameSession, archiveSession, forkSession } = props
+  const { t, runtime, listFiles, openSession, useSessions, useWorkspaces, renameSession, archiveSession, forkSession } = props
   const state = useSyncExternalStore(runtime.source.subscribe, runtime.source.getSnapshot, runtime.source.getSnapshot)
   const selectedId = useSessions ? useSessions(snap => snap.current ?? null) : null
   const sessionById: Record<string, NativeSessionLike> = useSessions
@@ -288,12 +290,13 @@ export function NativeScheduleSessionList(props: {
           snapshot={state.snapshot}
           t={t}
           runtime={runtime}
+          {...(listFiles === undefined ? {} : { listFiles })}
           sessions={sessionMentions}
           onClose={() => setEditTaskTarget(undefined)}
         />
       )}
       {creatingTask && state.snapshot !== undefined && (
-        <AutomationTaskCreator snapshot={state.snapshot} t={t} runtime={runtime} sessions={sessionMentions} onClose={() => setCreatingTask(false)} />
+        <AutomationTaskCreator snapshot={state.snapshot} t={t} runtime={runtime} {...(listFiles === undefined ? {} : { listFiles })} sessions={sessionMentions} onClose={() => setCreatingTask(false)} />
       )}
     </div>
   )

@@ -1,7 +1,8 @@
 import type { Translate } from './contracts.js';
 import type { AgentPresetOption, AutomationViewModel, WorkspaceOption } from './protocol.js';
 import { type AutomationFormState } from './helpers.js';
-export declare function CreateModal({ t, busy, workspaces, presets, original, draft, editing, onClose, onSubmit, sessions: sessionsProp, }: {
+import { type FileReferenceLister } from './reference-files.js';
+export declare function CreateModal({ t, busy, workspaces, presets, original, draft, editing, onClose, onSubmit, sessions: sessionsProp, listFiles, }: {
     readonly t: Translate;
     readonly busy: boolean;
     readonly workspaces: readonly WorkspaceOption[];
@@ -17,4 +18,6 @@ export declare function CreateModal({ t, busy, workspaces, presets, original, dr
         readonly id: string;
         readonly title?: string;
     }[];
+    /** 按所选工作区搜索文件 / 目录；缺省时只保留会话候选。 */
+    readonly listFiles?: FileReferenceLister;
 }): JSX.Element;

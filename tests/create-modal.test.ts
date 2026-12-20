@@ -12,6 +12,19 @@ test('新建弹窗点遮罩不能关闭，只能取消或 ESC', () => {
   assert.doesNotMatch(modal, /onClick=\{onClose\}>\s*<MenuHostProvider|mask[\s\S]{0,80}onClick=\{onClose\}/)
 })
 
+test('任务表单的 @ 补全同时接入所选工作区的文件候选', () => {
+  const modal = read('create-modal.tsx')
+  assert.match(modal, /listFiles/)
+  assert.match(modal, /activeMentionToken/)
+  assert.match(modal, /formatFileReference/)
+  assert.match(modal, /dsh-st-reference-menu/)
+  assert.match(modal, /item\.directory === true \? 'folder' : 'file'/)
+  const refs = read('reference-files.ts')
+  assert.match(refs, /remote\.workspaceFiles/)
+  assert.match(refs, /remote\.search\(target\.sessionId, \{/)
+  assert.doesNotMatch(refs, /\/dsh-automation/)
+})
+
 test('表单只提供官方 Schedule 能兑现的选项：不再出现权限边界、模型和技能', () => {
   const modal = read('create-modal.tsx')
   assert.doesNotMatch(modal, /RiskConfirmation|permission|ModelPicker|modelT|skills/)

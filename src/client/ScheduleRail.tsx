@@ -1,6 +1,7 @@
 import { Component, createElement, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
 import type { SessionSelector, Translate, WorkspaceSelector } from './contracts.js'
 import { ClockIcon, RunningStateDot } from './icons.js'
+import type { FileReferenceLister } from './reference-files.js'
 import type { AutomationRuntime } from './schedule-runtime.js'
 import {
   filterTaskSessionState,
@@ -117,12 +118,14 @@ export function NativeScheduleShell({
   subscribeChannels,
   tabRegistry,
   wide,
+  listFiles,
 }: {
   readonly t: Translate
   readonly runtime: AutomationRuntime
   readonly officialTree?: ComponentType<any>
   readonly hostProps?: Record<string, unknown>
   readonly openSession?: (sessionId: string) => void
+  readonly listFiles?: FileReferenceLister
   readonly archiveSession?: (sessionId: string) => void | Promise<void>
   readonly useSessions?: SessionSelector
   readonly useWorkspaces?: WorkspaceSelector
@@ -232,7 +235,7 @@ export function NativeScheduleShell({
   })
   const hostedSchedule = extraTabs.find(item => item.id === 'schedule')
   const scheduleBody = hostedSchedule === undefined
-    ? <NativeScheduleSessionList t={t} runtime={runtime} {...(openSession === undefined ? {} : { openSession })} {...(archiveSession === undefined ? {} : { archiveSession })} {...(useSessions === undefined ? {} : { useSessions })} {...(useWorkspaces === undefined ? {} : { useWorkspaces })} />
+    ? <NativeScheduleSessionList t={t} runtime={runtime} {...(listFiles === undefined ? {} : { listFiles })} {...(openSession === undefined ? {} : { openSession })} {...(archiveSession === undefined ? {} : { archiveSession })} {...(useSessions === undefined ? {} : { useSessions })} {...(useWorkspaces === undefined ? {} : { useWorkspaces })} />
     : hostedSchedule.render({ ...(hostProps ?? {}), openSession, open: openSession, useSessions, wide: true }) as ReactNode
   // 自动化页签崩溃时退回官方任务树（未过滤 props），保持工作区可用。
   const nativeFallback = <div className="dsh-st-official-tree">{renderOfficial(rawOfficialProps)}</div>

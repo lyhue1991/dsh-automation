@@ -24,6 +24,7 @@ import {
   type SortPreferenceStorage,
 } from './helpers.js'
 import type { AutomationRunStatus, AutomationRunViewModel, AutomationSnapshot, AutomationViewModel } from './protocol.js'
+import type { FileReferenceLister } from './reference-files.js'
 import { scheduleErrorMessage, type AutomationRuntime } from './schedule-runtime.js'
 import {
   AUTOMATION_TASK_SETTINGS_EVENT,
@@ -55,11 +56,13 @@ export interface AutomationViewProps {
   readonly openSession?: (sessionId: string) => void
   /** 新建 / 编辑表单里输入 `@` 时可引用的会话。 */
   readonly sessions?: readonly SessionMention[]
+  /** 按工作区目录列出 / 搜索文件与目录。 */
+  readonly listFiles?: FileReferenceLister
 }
 
 type SessionMention = { readonly id: string; readonly title?: string }
 
-export function AutomationView({ t, runtime, closeSettings, openSession, sessions }: AutomationViewProps): JSX.Element {
+export function AutomationView({ t, runtime, closeSettings, openSession, sessions, listFiles }: AutomationViewProps): JSX.Element {
   const state = useSyncExternalStore(runtime.source.subscribe, runtime.source.getSnapshot, runtime.source.getSnapshot)
   const [tab, setTab] = useState<Tab>('mine')
   const [query, setQuery] = useState('')
@@ -298,6 +301,7 @@ export function AutomationView({ t, runtime, closeSettings, openSession, session
           presets={snapshot?.presets ?? []}
           {...(editing === undefined ? {} : { original: editing })}
           {...(sessions === undefined ? {} : { sessions })}
+          {...(listFiles === undefined ? {} : { listFiles })}
           editing={editing !== undefined}
           {...(draft === undefined ? {} : { draft })}
           onClose={closeModal}
@@ -329,12 +333,13 @@ export function AutomationView({ t, runtime, closeSettings, openSession, session
   )
 }
 
-export function AutomationTaskEditor({ item, snapshot, t, runtime, sessions, onClose }: {
+export function AutomationTaskEditor({ item, snapshot, t, runtime, sessions, listFiles, onClose }: {
   readonly item: AutomationViewModel
   readonly snapshot: AutomationSnapshot
   readonly t: Translate
   readonly runtime: AutomationRuntime
   readonly sessions?: readonly SessionMention[]
+  readonly listFiles?: FileReferenceLister
   readonly onClose: () => void
 }): JSX.Element {
   const [busy, setBusy] = useState(false)
@@ -345,6 +350,7 @@ export function AutomationTaskEditor({ item, snapshot, t, runtime, sessions, onC
     presets={snapshot.presets}
     original={item}
     {...(sessions === undefined ? {} : { sessions })}
+    {...(listFiles === undefined ? {} : { listFiles })}
     draft={formFromAutomation(item, snapshot.workspaces)}
     editing
     onClose={onClose}
@@ -360,11 +366,12 @@ export function AutomationTaskEditor({ item, snapshot, t, runtime, sessions, onC
   />
 }
 
-export function AutomationTaskCreator({ snapshot, t, runtime, sessions, onClose }: {
+export function AutomationTaskCreator({ snapshot, t, runtime, sessions, listFiles, onClose }: {
   readonly snapshot: AutomationSnapshot
   readonly t: Translate
   readonly runtime: AutomationRuntime
   readonly sessions?: readonly SessionMention[]
+  readonly listFiles?: FileReferenceLister
   readonly onClose: () => void
 }): JSX.Element {
   const [busy, setBusy] = useState(false)
@@ -374,6 +381,7 @@ export function AutomationTaskCreator({ snapshot, t, runtime, sessions, onClose 
     workspaces={snapshot.workspaces}
     presets={snapshot.presets}
     {...(sessions === undefined ? {} : { sessions })}
+    {...(listFiles === undefined ? {} : { listFiles })}
     onClose={onClose}
     onSubmit={async (form) => {
       setBusy(true)
