@@ -1,6 +1,6 @@
 {
   "name": "@lyhue1991/dsh-automation",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "官方定时任务（dsh-schedule）的前端扩展：在左侧栏「项目会话」旁提供「定时任务」页签与表单，不重新定义调度服务和 Agent 工具。",
   "type": "module",
   "main": "./lib/index.js",

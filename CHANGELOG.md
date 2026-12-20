@@ -2,6 +2,10 @@
 
 [简体中文](CHANGELOG.zh-CN.md)
 
+## 1.1.0 — 2026-12-20
+
+- Removed the Settings → Scheduled Tasks page and its settings-slice icon. The plugin now exposes scheduled tasks only through the Scheduled Tasks tab beside Project Sessions and the official Automations page under the sidebar's More menu.
+
 ## 1.0.1 — 2026-12-20
 
 - Restore file and folder `@` completion in the task create/edit form: candidates come from the official `workspaceFiles` Remote bound to the selected workspace's session, alongside historical sessions, and include quoted paths and directory mentions. The file lookup was lost in 1.0.0 when the plugin's Host `reference-files` RPC was removed.
