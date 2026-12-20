@@ -49,7 +49,7 @@ dsh plugin --profile web add @lyhue1991/dsh-automation@latest --registry=https:/
 dsh --profile web --dump-config
 ```
 
-重启 DSH Web 并在浏览器硬刷新。需要钉死某一版时，把 `@latest` 换成 `@1.0.0`。
+重启 DSH Web 并在浏览器硬刷新。需要钉死某一版时，把 `@latest` 换成 `@1.0.1`。
 
 从源码安装（需 Node.js 22.19+），克隆仓库后：
 

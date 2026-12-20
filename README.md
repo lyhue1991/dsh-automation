@@ -49,7 +49,7 @@ dsh plugin --profile web add @lyhue1991/dsh-automation@latest --registry=https:/
 dsh --profile web --dump-config
 ```
 
-Restart DSH Web and hard-refresh the browser. Pin a version with `@1.0.0` instead of `@latest` when needed.
+Restart DSH Web and hard-refresh the browser. Pin a version with `@1.0.1` instead of `@latest` when needed.
 
 From source (requires Node.js 22.19+), clone the repo, then:
 
